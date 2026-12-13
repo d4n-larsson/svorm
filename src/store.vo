@@ -1,0 +1,53 @@
+import core;
+import manifest;
+
+# Where a swarm's file lives: data/NAME, only ever complete.
+export fn file_path(name: str) -> str {
+    return "data/" + name;
+}
+
+# Where the pieces of a file not yet complete live, one file each. A NAME never starts with a dot.
+export fn parts_dir(name: str) -> str {
+    return "data/." + name + ".parts/";
+}
+
+export fn part_path(name: str, i: int) -> str {
+    return parts_dir(name) + str(i);
+}
+
+# The complete file while it is being put together.
+export fn assembly_path(name: str) -> str {
+    return parts_dir(name) + "whole";
+}
+
+# The bytes we still lack.
+export fn left(c: core.Core) -> int {
+    var total = 0;
+    for i in 0..c.n {
+        if not c.ours[i] {
+            set total = total + manifest.piece_len(c.size, c.piece_size, i);
+        }
+    }
+    return total;
+}
+
+test "the bytes left count the short last piece; pieces live beside the file" {
+    let m = new manifest.Manifest {
+        name: "f.bin",
+        size: 16384 * 3 + 7,
+        piece_size: 16384,
+        pieces: ["", "", "", ""],
+        tracker: manifest.tracker_url,
+        id: ""
+    };
+    let c = core.new_core(m, 5000, 1500);
+    expect_eq(left(c), 16384 * 3 + 7);
+    set c.ours[3] = true;
+    expect_eq(left(c), 16384 * 3);
+    set c.ours[0] = true;
+    set c.ours[1] = true;
+    set c.ours[2] = true;
+    expect_eq(left(c), 0);
+    expect_eq(part_path("f.bin", 2), "data/.f.bin.parts/2");
+    expect_eq(file_path("f.bin"), "data/f.bin");
+}

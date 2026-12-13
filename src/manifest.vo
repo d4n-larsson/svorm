@@ -1,0 +1,203 @@
+import std.bytes;
+import std.crypto;
+import std.json;
+
+export const tracker_url = "http://127.0.0.1:18480";
+export const default_piece_size = 262144;
+
+# A swarm file: the shared file's name, size and piece hashes, the tracker and the swarm id.
+export record Manifest {
+    name: str;
+    size: int;
+    piece_size: int;
+    pieces: list[str];
+    tracker: str;
+    id: str;
+}
+
+# Whether name is 1 to 64 of A-Z a-z 0-9 . _ - and does not start with a dot.
+export fn valid_name(name: str) -> bool {
+    if len(name) < 1 or len(name) > 64 or byte_at(name, 0) == 46 {
+        return false;
+    }
+    for c in name {
+        let ok_char = (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9");
+        if not ok_char and c != "." and c != "_" and c != "-" {
+            return false;
+        }
+    }
+    return true;
+}
+
+# Whether n is a power of two from 16384 to 1048576.
+export fn valid_piece_size(n: int) -> bool {
+    var p = 16384;
+    while p <= 1048576 {
+        if p == n {
+            return true;
+        }
+        set p = p * 2;
+    }
+    return false;
+}
+
+export fn piece_count(size: int, piece_size: int) -> int {
+    return (size + piece_size - 1) / piece_size;
+}
+
+# The length of piece i: piece_size, or less for the last one.
+export fn piece_len(size: int, piece_size: int, i: int) -> int {
+    return min(piece_size, size - i * piece_size);
+}
+
+# The swarm id: the SHA-256 of the raw piece hashes, in order.
+export fn swarm_id(hashes: list[bytes]) -> str {
+    return bytes.to_hex(crypto.sha256(concat_all(hashes)));
+}
+
+# The pieces joined, by halves so that each byte is copied about log n times.
+export fn concat_all(parts: list[bytes]) -> bytes {
+    if len(parts) == 0 {
+        return bytes.from_text("");
+    }
+    if len(parts) == 1 {
+        return parts[0];
+    }
+    let mid = len(parts) / 2;
+    return concat_all(slice(parts, 0, mid)) + concat_all(slice(parts, mid, len(parts)));
+}
+
+# The manifest of a file's content.
+export fn build(name: str, data: bytes, piece_size: int) -> Manifest {
+    let hashes = new list[bytes];
+    let n = piece_count(len(data), piece_size);
+    for i in 0..n {
+        let start = i * piece_size;
+        push(hashes, crypto.sha256(slice(
+            data,
+            start,
+            start + piece_len(len(data), piece_size, i)
+        )));
+    }
+    return new Manifest {
+        name: name,
+        size: len(data),
+        piece_size: piece_size,
+        pieces: map(hashes, fn(h) => bytes.to_hex(h)),
+        tracker: tracker_url,
+        id: swarm_id(hashes)
+    };
+}
+
+export fn encode(m: Manifest) -> str {
+    return json.encode(m);
+}
+
+fn is_hash(s: str) -> bool {
+    if len(s) != 64 {
+        return false;
+    }
+    for c in s {
+        if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+# The port of a tracker URL `http://127.0.0.1:PORT`.
+export fn tracker_port(url: str) -> result[int] {
+    let prefix = "http://127.0.0.1:";
+    if len(url) <= len(prefix) or slice(url, 0, len(prefix)) != prefix {
+        return err("tracker must be http://127.0.0.1:PORT");
+    }
+    let port = try map_err(
+        parse_int(slice(url, len(prefix), len(url))),
+        fn(e) => "bad tracker port"
+    );
+    if port < 1 or port > 65535 {
+        return err("bad tracker port");
+    }
+    return ok(port);
+}
+
+# The raw piece hashes of a manifest whose hex hashes were checked.
+export fn raw_hashes(m: Manifest) -> list[bytes] {
+    return map(m.pieces, fn(h) => value_or(bytes.from_hex(h), bytes.from_text("")));
+}
+
+# Parses and checks the swarm file text for name.
+export fn parse(name: str, text: str) -> result[Manifest] {
+    let doc = try map_err(json.parse_json(text), fn(e) => "swarm file is not JSON");
+    let m: Manifest = try map_err(json.from_json(doc), fn(e) => "swarm file: " + e);
+    if m.name != name {
+        return err("swarm file is for " + m.name + ", not " + name);
+    }
+    if not valid_piece_size(m.piece_size) {
+        return err("swarm file: bad piece size");
+    }
+    if m.size < 1 or len(m.pieces) != piece_count(m.size, m.piece_size) {
+        return err("swarm file: the pieces do not fit the size");
+    }
+    if not all(m.pieces, is_hash) {
+        return err("swarm file: a piece hash is not 64 lowercase hex digits");
+    }
+    if swarm_id(raw_hashes(m)) != m.id {
+        return err("swarm file: the id does not match the pieces");
+    }
+    let _ = try tracker_port(m.tracker);
+    return ok(m);
+}
+
+fn sample(n: int) -> bytes {
+    let xs = new list[int];
+    for i in 0..n {
+        push(xs, (i * 7 + 3) % 256);
+    }
+    return bytes.from_ints(xs);
+}
+
+test "the swarm file of a small file with a short last piece" {
+    let data = sample(16384 * 2 + 100);
+    let m = build("s.bin", data, 16384);
+    expect_eq(m.size, 32868);
+    expect_eq(len(m.pieces), 3);
+    expect_eq(m.pieces[2], bytes.to_hex(crypto.sha256(slice(data, 32768, 32868))));
+    expect_eq(m.pieces[0], bytes.to_hex(crypto.sha256(slice(data, 0, 16384))));
+    let raw = crypto.sha256(slice(data, 0, 16384)) + crypto.sha256(slice(data, 16384, 32768)) + crypto.sha256(slice(
+        data,
+        32768,
+        32868
+    ));
+    expect_eq(m.id, bytes.to_hex(crypto.sha256(raw)));
+    expect_eq(m.tracker, "http://127.0.0.1:18480");
+    expect_eq(parse("s.bin", encode(m)), ok(m));
+}
+
+test "a swarm file must match its name, size and id" {
+    let m = build("s.bin", sample(40000), 16384);
+    expect(parse("t.bin", encode(m)) != ok(m));
+    let wrong_id = clone(m);
+    set wrong_id.id = m.pieces[0];
+    expect(parse("s.bin", encode(wrong_id)) != ok(wrong_id));
+    let wrong_size = clone(m);
+    set wrong_size.size = 400000;
+    expect(parse("s.bin", encode(wrong_size)) != ok(wrong_size));
+    let wrong_tracker = clone(m);
+    set wrong_tracker.tracker = "http://example.com:1";
+    expect(parse("s.bin", encode(wrong_tracker)) != ok(wrong_tracker));
+    expect(parse("s.bin", "{") != ok(m));
+}
+
+test "names and piece sizes" {
+    expect(valid_name("a.bin"));
+    expect(valid_name("A-z_0.9"));
+    expect(not valid_name(".hidden"));
+    expect(not valid_name("../a.bin"));
+    expect(not valid_name(""));
+    expect(valid_piece_size(16384));
+    expect(valid_piece_size(1048576));
+    expect(not valid_piece_size(8192));
+    expect(not valid_piece_size(1000));
+    expect(not valid_piece_size(2097152));
+}

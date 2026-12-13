@@ -1,0 +1,111 @@
+# vo effects record: update with `vo effects --update`
+core.vo:asked_index pure
+core.vo:ban pure
+core.vo:close pure
+core.vo:complete pure
+core.vo:drop pure
+core.vo:falses pure
+core.vo:find_link pure
+core.vo:fits pure
+core.vo:hello_from pure
+core.vo:known pure
+core.vo:new_core pure
+core.vo:offer pure
+core.vo:on_frame pure
+core.vo:on_hello pure
+core.vo:on_indexed pure
+core.vo:open_link pure
+core.vo:piece_payload pure
+core.vo:release pure
+core.vo:sample pure
+core.vo:sent_kinds pure
+core.vo:test "a getter keeps 4 requests per link, checks pieces, announces them and bans a liar" pure
+core.vo:test "a piece that answers no request bans; a request for a piece we lack closes" pure
+core.vo:test "a seeder answers requests for the pieces it has, and closes on others" pure
+core.vo:test "after a BUSY a piece waits a second on that link; a silent link times out" pure
+core.vo:tick pure
+core.vo:well_formed pure
+main.vo:checked_name pure
+main.vo:checked_piece_size pure
+main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_REQUEST_TIMEOUT_MS"), serve("0", "18480")
+main.vo:make uses console, file.read, file.write
+main.vo:piece_size_arg pure
+main.vo:setting pure
+main.vo:test "commands, settings and piece sizes" pure
+main.vo:usage_ok pure
+manifest.vo:build pure
+manifest.vo:concat_all pure
+manifest.vo:encode pure
+manifest.vo:is_hash pure
+manifest.vo:parse pure
+manifest.vo:piece_count pure
+manifest.vo:piece_len pure
+manifest.vo:raw_hashes pure
+manifest.vo:sample pure
+manifest.vo:swarm_id pure
+manifest.vo:test "a swarm file must match its name, size and id" pure
+manifest.vo:test "names and piece sizes" pure
+manifest.vo:test "the swarm file of a small file with a short last piece" pure
+manifest.vo:tracker_port pure
+manifest.vo:valid_name pure
+manifest.vo:valid_piece_size pure
+peer.vo:accept_one uses net("127.0.0.1"), serve("0")
+peer.vo:act uses net("127.0.0.1"), serve("0")
+peer.vo:add_link uses net("127.0.0.1"), serve("0")
+peer.vo:announce uses net("127.0.0.1"), clock, serve("0")
+peer.vo:announce_body pure
+peer.vo:assemble uses file.read("data/"), file.write("data/"), file.delete("data/")
+peer.vo:close_link pure
+peer.vo:close_sock pure
+peer.vo:dial uses net("127.0.0.1"), serve("0")
+peer.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
+peer.vo:next_frame uses net("127.0.0.1"), serve("0")
+peer.vo:offer_from uses file.read
+peer.vo:parse_listing pure
+peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), serve("0")
+peer.vo:piece_frame uses file.read
+peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, serve("0")
+peer.vo:post_announce uses net("127.0.0.1"), serve("0")
+peer.vo:read_exact uses net("127.0.0.1"), serve("0")
+peer.vo:read_piece uses file.read
+peer.vo:run uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
+peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
+peer.vo:wait_or_close pure
+peer.vo:write_all uses net("127.0.0.1"), serve("0")
+rarest.vo:holders pure
+rarest.vo:pick pure
+rarest.vo:prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" pure
+rarest.vo:test "rarest first prefers the pieces fewest peers have, at random among them" pure
+store.vo:assembly_path pure
+store.vo:file_path pure
+store.vo:left pure
+store.vo:part_path pure
+store.vo:parts_dir pure
+store.vo:test "the bytes left count the short last piece; pieces live beside the file" pure
+tracker.vo:announce uses clock
+tracker.vo:app pure
+tracker.vo:body_of pure
+tracker.vo:call uses clock
+tracker.vo:entry pure
+tracker.vo:int_member pure
+tracker.vo:is_hex_id pure
+tracker.vo:listing pure
+tracker.vo:live pure
+tracker.vo:new_tracker pure
+tracker.vo:peers_of pure
+tracker.vo:read_announce pure
+tracker.vo:swarm uses clock
+tracker.vo:test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock
+tracker.vo:test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock
+tracker.vo:unfit pure
+wire.vo:decode pure
+wire.vo:encode pure
+wire.vo:from_bits pure
+wire.vo:index_frame pure
+wire.vo:payload_len pure
+wire.vo:pow2 pure
+wire.vo:prop "a frame encodes and decodes back, and a frame cut short does not" pure
+wire.vo:prop "a set of pieces to a BITFIELD and back is the same set, the spare bits 0" pure
+wire.vo:test "bit order and frame lengths" pure
+wire.vo:to_bits pure
+wire.vo:valid_length pure

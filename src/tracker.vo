@@ -1,0 +1,276 @@
+import std.bytes;
+import std.http;
+import std.json;
+import std.time;
+import std.web;
+
+export record Seen {
+    left: int;
+    at: int;
+}
+
+# The tracker's memory: for each swarm id, its peers by port.
+export record Tracker {
+    interval_ms: int;
+    swarms: map[str, map[int, Seen]];
+}
+
+export record PeerInfo {
+    port: int;
+    left: int;
+}
+
+record AnnounceReply {
+    interval_ms: int;
+    peers: list[PeerInfo];
+}
+
+record SwarmReply {
+    peers: list[PeerInfo];
+}
+
+record Announce {
+    swarm: str;
+    port: int;
+    left: int;
+    stopped: bool;
+}
+
+export fn new_tracker(interval_ms: int) -> Tracker {
+    return new Tracker { interval_ms: interval_ms, swarms: new map[str, map[int, Seen]] };
+}
+
+export fn app() -> web.App[Tracker, uses clock] {
+    return web.web_app([
+        web.on_request("POST", "/announce", announce),
+        web.on_request("GET", "/swarms/{id}", swarm),
+        web.on_request("GET", "/health/live", live)
+    ]);
+}
+
+fn live(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response] {
+    return ok(web.text_reply(200, "text/plain", "ok"));
+}
+
+fn is_hex_id(s: str) -> bool {
+    if len(s) != 64 {
+        return false;
+    }
+    for c in s {
+        if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn int_member(fields: map[str, json.Json], key: str) -> result[int] {
+    if not has(fields, key) {
+        return err(key + " is missing");
+    }
+    match fields[key] {
+        case integer(n) {
+            return ok(n);
+        }
+        case null, boolean(_), number(_), text(_), array(_), object(_) {
+            return err(key + " is not an integer");
+        }
+    }
+}
+
+# The announce in a body, or the reason it is a 400.
+fn read_announce(body: str) -> result[Announce] {
+    let doc = try map_err(json.parse_json(body), fn(e) => "not JSON");
+    let fields = try map_err(json.as_object(doc), fn(e) => "not a JSON object");
+    if not has(fields, "swarm") {
+        return err("swarm is missing");
+    }
+    let id = try map_err(json.as_text(fields["swarm"]), fn(e) => "swarm is not text");
+    var stopped = false;
+    if has(fields, "stopped") {
+        set stopped = try map_err(
+            json.as_bool(fields["stopped"]),
+            fn(e) => "stopped is not true or false"
+        );
+    }
+    return ok(new Announce {
+        swarm: id,
+        port: try int_member(fields, "port"),
+        left: try int_member(fields, "left"),
+        stopped: stopped
+    });
+}
+
+# Why an announce is a 422, or "".
+fn unfit(a: Announce) -> str {
+    if not is_hex_id(a.swarm) {
+        return "swarm is not 64 lowercase hex digits";
+    }
+    if a.port < 1 or a.port > 65535 {
+        return "port is not 1 to 65535";
+    }
+    if a.left < 0 {
+        return "left is negative";
+    }
+    return "";
+}
+
+# The swarm's peers, forgetting those silent for 3 intervals.
+fn peers_of(t: Tracker, id: str, now: int) -> map[int, Seen] {
+    if not has(t.swarms, id) {
+        set t.swarms[id] = new map[int, Seen];
+    }
+    let peers = t.swarms[id];
+    for port, s in peers {
+        if now - s.at > 3 * t.interval_ms {
+            remove(peers, port);
+        }
+    }
+    return peers;
+}
+
+fn listing(peers: map[int, Seen], except: int) -> list[PeerInfo] {
+    let ports = filter(keys(peers), fn(p) => p != except);
+    sort(ports);
+    return map(ports, fn(p) => new PeerInfo { port: p, left: peers[p].left });
+}
+
+fn announce(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response]
+    uses clock {
+    match read_announce(req.body) {
+        case ok(a) {
+            let why = unfit(a);
+            if why != "" {
+                return ok(web.problem_reply(422, why));
+            }
+            let peers = peers_of(t, a.swarm, now_ms());
+            if a.stopped {
+                remove(peers, a.port);
+                return ok(web.json_reply(200, new AnnounceReply {
+                    interval_ms: t.interval_ms,
+                    peers: []
+                }));
+            }
+            set peers[a.port] = new Seen { left: a.left, at: now_ms() };
+            let reply = new AnnounceReply {
+                interval_ms: t.interval_ms,
+                peers: listing(peers, a.port)
+            };
+            return ok(web.json_reply(200, reply));
+        }
+        case err(why) {
+            return ok(web.problem_reply(400, why));
+        }
+    }
+}
+
+fn swarm(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response] uses clock {
+    let id = vars["id"];
+    if not has(t.swarms, id) {
+        return ok(web.json_reply(200, new SwarmReply { peers: [] }));
+    }
+    return ok(web.json_reply(200, new SwarmReply { peers: listing(peers_of(t, id, now_ms()), 0) }));
+}
+
+const sid = "b6d81b360a5672d80c27430f39153e2c4a2c1d2e3f4a5b6c7d8e9f0a1b2c3d4e";
+const other = "0000000000000000000000000000000000000000000000000000000000000001";
+
+fn call(t: Tracker, method: str, path: str, body: str) -> http.BytesResponse uses clock {
+    let req = web.bytes_request(web.request(method, path, ""), bytes.from_text(body));
+    return web.handle_bytes(app(), t, req);
+}
+
+fn body_of(r: http.BytesResponse) -> json.Json {
+    return value_or(json.parse_json(value_or(bytes.to_text(r.body), "")), json.Json.null);
+}
+
+fn entry(port: int, left: int) -> str {
+    return format("{{\"swarm\": \"{}\", \"port\": {}, \"left\": {}}}", sid, port, left);
+}
+
+test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock {
+    let t = new_tracker(500);
+    for body in [
+        "{",
+        "[1, 2]",
+        "{\"port\": 1, \"left\": 0}",
+        "{\"swarm\": \"" + sid + "\", \"left\": 0}",
+        "{\"swarm\": \"" + sid + "\", \"port\": 1}",
+        "{\"swarm\": \"" + sid + "\", \"port\": \"1\", \"left\": 0}",
+        "{\"swarm\": \"" + sid + "\", \"port\": 1, \"left\": 0, \"stopped\": 1}"
+    ] {
+        expect_eq(call(t, "POST", "/announce", body).status, 400);
+    }
+    for body in [
+        "{\"swarm\": \"ABC\", \"port\": 1, \"left\": 0}",
+        "{\"swarm\": \"" + upper(sid) + "\", \"port\": 1, \"left\": 0}",
+        entry(0, 0),
+        entry(65536, 0),
+        entry(1, -1)
+    ] {
+        expect_eq(call(t, "POST", "/announce", body).status, 422);
+    }
+    expect_eq(call(t, "GET", "/nothing", "").status, 404);
+    expect_eq(call(t, "GET", "/health/live", "").status, 200);
+}
+
+test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock {
+    let t = new_tracker(500);
+    let first = call(t, "POST", "/announce", entry(18482, 100));
+    expect_eq(first.status, 200);
+    expect_eq(body_of(first), value_or(
+        json.parse_json("{\"interval_ms\": 500, \"peers\": []}"),
+        json.Json.null
+    ));
+    let _ = call(t, "POST", "/announce", format(
+        "{{\"swarm\": \"{}\", \"port\": 9, \"left\": 5}}",
+        other
+    ));
+    let _ = call(t, "POST", "/announce", entry(18481, 0));
+    let third = call(t, "POST", "/announce", entry(18483, 7));
+    expect_eq(body_of(third), value_or(
+        json.parse_json(
+            "{\"interval_ms\": 500, \"peers\": [{\"port\": 18481, \"left\": 0}, {\"port\": 18482, \"left\": 100}]}"
+        ),
+        json.Json.null
+    ));
+    let all_peers = "{\"peers\": [{\"port\": 18481, \"left\": 0}, {\"port\": 18482, \"left\": 100}, {\"port\": 18483, \"left\": 7}]}";
+    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), value_or(
+        json.parse_json(all_peers),
+        json.Json.null
+    ));
+    let gone = call(t, "POST", "/announce", format(
+        "{{\"swarm\": \"{}\", \"port\": 18483, \"left\": 7, \"stopped\": true}}",
+        sid
+    ));
+    expect_eq(body_of(gone), value_or(
+        json.parse_json("{\"interval_ms\": 500, \"peers\": []}"),
+        json.Json.null
+    ));
+    time.sleep(1000);
+    let _ = call(t, "POST", "/announce", entry(18481, 0));
+    let two = "{\"peers\": [{\"port\": 18481, \"left\": 0}, {\"port\": 18482, \"left\": 100}]}";
+    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), value_or(
+        json.parse_json(two),
+        json.Json.null
+    ));
+    time.sleep(600);
+    let one = "{\"peers\": [{\"port\": 18481, \"left\": 0}]}";
+    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), value_or(
+        json.parse_json(one),
+        json.Json.null
+    ));
+    expect_eq(body_of(call(t, "GET", "/swarms/" + other, "")), value_or(
+        json.parse_json("{\"peers\": []}"),
+        json.Json.null
+    ));
+    time.sleep(1600);
+    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), value_or(
+        json.parse_json("{\"peers\": []}"),
+        json.Json.null
+    ));
+    expect_eq(body_of(call(t, "GET", "/swarms/" + upper(sid), "")), value_or(
+        json.parse_json("{\"peers\": []}"),
+        json.Json.null
+    ));
+}

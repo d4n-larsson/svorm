@@ -1,0 +1,95 @@
+# The next piece to request from a peer that has `theirs`: one we lack (`ours` false), not asked for
+# elsewhere (`asked` false), and held by the fewest connected peers (`counts`); among equals the one
+# `r` selects. -1 when there is none.
+export fn pick(
+    ours: list[bool],
+    theirs: list[bool],
+    asked: list[bool],
+    counts: list[int],
+    r: int
+) -> int {
+    var best = -1;
+    var ties = new list[int];
+    for i in 0..len(ours) {
+        if theirs[i] and not ours[i] and not asked[i] {
+            if best == -1 or counts[i] < best {
+                set best = counts[i];
+                set ties = new list[int];
+            }
+            if counts[i] == best {
+                push(ties, i);
+            }
+        }
+    }
+    if len(ties) == 0 {
+        return -1;
+    }
+    return ties[(r % len(ties) + len(ties)) % len(ties)];
+}
+
+# How many of the peers' sets hold each of n pieces.
+export fn holders(sets: list[list[bool]], n: int) -> list[int] {
+    let counts = new list[int];
+    for _ in 0..n {
+        push(counts, 0);
+    }
+    for s in sets {
+        for i in 0..n {
+            if s[i] {
+                set counts[i] = counts[i] + 1;
+            }
+        }
+    }
+    return counts;
+}
+
+record Case {
+    ours: bool;
+    theirs: bool;
+    asked: bool;
+    count: int;
+}
+
+prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" (
+    cases: list[Case],
+    r: int
+) {
+    let ours = map(cases, fn(c) => c.ours);
+    let theirs = map(cases, fn(c) => c.theirs);
+    let asked = map(cases, fn(c) => c.asked);
+    let counts = map(cases, fn(c) => abs(c.count % 50));
+    let i = pick(ours, theirs, asked, counts, r);
+    let wanted = filter(cases, fn(c) => c.theirs and not c.ours and not c.asked);
+    if len(wanted) == 0 {
+        expect_eq(i, -1);
+    } else {
+        expect(i >= 0);
+        expect(theirs[i] and not ours[i] and not asked[i]);
+        for j in 0..len(cases) {
+            if theirs[j] and not ours[j] and not asked[j] {
+                expect(counts[i] <= counts[j]);
+            }
+        }
+    }
+}
+
+test "rarest first prefers the pieces fewest peers have, at random among them" {
+    let ours = [false, false, false, false, true];
+    let theirs = [true, true, true, true, true];
+    let asked = [false, true, false, false, false];
+    let counts = holders(
+        [
+            [true, true, true, true, true],
+            [true, true, false, false, true],
+            [true, false, false, true, true]
+        ],
+        5
+    );
+    expect_eq(counts, [3, 2, 1, 2, 3]);
+    expect_eq(pick(ours, theirs, asked, counts, 7), 2);
+    let even = [1, 1, 1, 1, 1];
+    expect_eq(pick(ours, theirs, asked, even, 0), 0);
+    expect_eq(pick(ours, theirs, asked, even, 1), 2);
+    expect_eq(pick(ours, theirs, asked, even, 2), 3);
+    expect_eq(pick(ours, [false, true, false, false, true], asked, even, 0), -1);
+}

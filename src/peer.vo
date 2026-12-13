@@ -1,0 +1,382 @@
+import core;
+import manifest;
+import std.bytes;
+import std.fs;
+import std.http;
+import std.json;
+import std.tcp;
+import store;
+import wire;
+
+export effects Net = net("127.0.0.1"), serve("0");
+export effects Disk = file.read("data/"), file.write("data/"), file.delete("data/");
+
+# What a peer process needs: the checked swarm file and the request timeout.
+export record Settings {
+    m: manifest.Manifest;
+    timeout_ms: int;
+}
+
+variant Sock {
+    dialed(tcp.Conn[uses net]);
+    accepted(tcp.Conn[uses serve]);
+}
+
+# A connection and the length of the frame body it waits for (0: a frame header).
+record Wire {
+    sock: Sock;
+    want: int;
+}
+
+record Peer {
+    c: core.Core;
+    name: str;
+    tracker: str;
+    listener: tcp.Listener;
+    wires: map[int, Wire];
+    next_id: int;
+    next_announce: int;
+    interval_ms: int;
+    assembled: bool;
+}
+
+record Entry {
+    port: int;
+    left: int;
+}
+
+record Listing {
+    interval_ms: int;
+    peers: list[Entry];
+}
+
+# Runs the peer until SIGTERM, then tells the tracker it leaves.
+export fn run(st: Settings) -> result[void] uses clock, random, Disk, Net {
+    let l = try map_err(tcp.listen("0"), tcp.tcp_error_text);
+    let c = core.new_core(st.m, l.port, st.timeout_ms);
+    let p = new Peer {
+        c: c,
+        name: st.m.name,
+        tracker: st.m.tracker,
+        listener: l,
+        wires: new map[int, Wire],
+        next_id: 1,
+        next_announce: 0,
+        interval_ms: 1000,
+        assembled: try load(c, st.m.name)
+    };
+    while not http.stopping() {
+        try step(p);
+    }
+    match post_announce(p, true) {
+        case ok(_), err(_) {
+        }
+    }
+    for id in keys(p.wires) {
+        close_link(p, id);
+    }
+    tcp.close_listener(l);
+    return ok();
+}
+
+# Takes the pieces already on disk; whether data/NAME is the complete file. When it is not, its good
+# pieces are copied beside the others, which is where pieces are served from until the file is whole.
+fn load(c: core.Core, name: str) -> result[bool] uses Disk {
+    let path = store.file_path(name);
+    if offer_from(c, path) and try fs.info(path) == fs.Info.file(c.size) {
+        try fs.delete_tree(store.parts_dir(name));
+        return ok(true);
+    }
+    try fs.make_dir(store.parts_dir(name));
+    for i in 0..c.n {
+        if c.ours[i] {
+            try fs.write_bytes(store.part_path(name, i), try read_piece(c, path, i));
+        } else {
+            let _ = core.offer(c, i, value_or(
+                fs.read_bytes(store.part_path(name, i)),
+                bytes.from_text(
+                    ""
+                )
+            ));
+        }
+    }
+    return ok(false);
+}
+
+# Takes the good pieces of a copy of the file; whether every piece was good.
+fn offer_from(c: core.Core, path: str) -> bool uses file.read {
+    var good = true;
+    for i in 0..c.n {
+        if not core.offer(c, i, value_or(read_piece(c, path, i), bytes.from_text(""))) {
+            set good = false;
+        }
+    }
+    return good;
+}
+
+fn read_piece(c: core.Core, path: str, i: int) -> result[bytes] uses file.read {
+    return fs.read_at(path, i * c.piece_size, manifest.piece_len(c.size, c.piece_size, i));
+}
+
+# Puts the pieces together as data/NAME, in place of a damaged one, and drops them.
+fn assemble(p: Peer) -> result[void] uses Disk {
+    let whole = store.assembly_path(p.name);
+    try fs.delete_tree(whole);
+    for i in 0..p.c.n {
+        try fs.append_bytes(whole, try fs.read_bytes(store.part_path(p.name, i)));
+    }
+    try fs.delete_tree(store.file_path(p.name));
+    try fs.rename(whole, store.file_path(p.name));
+    try fs.delete_tree(store.parts_dir(p.name));
+    set p.assembled = true;
+    return ok();
+}
+
+# A PIECE frame of piece i from disk, or a BUSY when it cannot be read.
+fn piece_frame(p: Peer, i: int) -> bytes uses file.read {
+    var data: result[bytes] = read_piece(p.c, store.file_path(p.name), i);
+    if not p.assembled {
+        set data = fs.read_bytes(store.part_path(p.name, i));
+    }
+    match data {
+        case ok(b) {
+            return wire.encode(wire.piece, bytes.from_uint_be(i, 4) + b);
+        }
+        case err(_) {
+            return wire.index_frame(wire.busy, i);
+        }
+    }
+}
+
+fn step(p: Peer) -> result[void] uses clock, random, Disk, Net {
+    accept_one(p);
+    for id in keys(p.wires) {
+        try poll(p, id);
+    }
+    try perform(p, core.tick(p.c, now_ms(), random_int(0, 2147483647)));
+    if not p.assembled and core.complete(p.c) {
+        try assemble(p);
+        set p.next_announce = 0;
+    }
+    if now_ms() >= p.next_announce {
+        announce(p);
+    }
+    return ok();
+}
+
+fn accept_one(p: Peer) uses Net {
+    match tcp.accept(p.listener, 1) {
+        case ok(conn) {
+            if len(p.c.links) >= core.max_links {
+                tcp.close_conn(conn);
+            } else {
+                add_link(p, Sock.accepted(conn), 0);
+            }
+        }
+        case err(_) {
+        }
+    }
+}
+
+fn add_link(p: Peer, s: Sock, port: int) uses Net {
+    let id = p.next_id;
+    set p.next_id = id + 1;
+    set p.wires[id] = new Wire { sock: s, want: 0 };
+    for o in core.open_link(p.c, id, port) {
+        act(p, o);
+    }
+}
+
+# Handles the frames that have arrived on a connection, a few at most.
+fn poll(p: Peer, id: int) -> result[void] uses clock, Disk, Net {
+    for _ in 0..16 {
+        if not has(p.wires, id) {
+            return ok();
+        }
+        match next_frame(p.wires[id], p.c.piece_size) {
+            case ok(f) {
+                try perform(p, core.on_frame(p.c, id, f.kind, f.payload, now_ms()));
+            }
+            case err(e) {
+                if e != "wait" {
+                    close_link(p, id);
+                }
+                return ok();
+            }
+        }
+    }
+    return ok();
+}
+
+# The next whole frame, err("wait") when it has not all come, or another err when the connection must close.
+fn next_frame(w: Wire, piece_size: int) -> result[wire.Frame] uses Net {
+    if w.want == 0 {
+        let head = try map_err(read_exact(w.sock, 4, 1), wait_or_close);
+        let n = bytes.to_uint_be(head, 0, 4);
+        if not wire.valid_length(n, piece_size) {
+            return err("bad length");
+        }
+        set w.want = n;
+    }
+    let body = try map_err(read_exact(w.sock, w.want, 1), wait_or_close);
+    set w.want = 0;
+    return ok(new wire.Frame { kind: body[0], payload: slice(body, 1, len(body)) });
+}
+
+fn wait_or_close(e: tcp.TcpError) -> str {
+    match e {
+        case timed_out {
+            return "wait";
+        }
+        case
+            refused,
+            closed,
+            not_found,
+            unreachable,
+            tls(_),
+            in_use,
+            too_large,
+            too_many,
+            invalid(_),
+            other(_) {
+            return tcp.tcp_error_text(e);
+        }
+    }
+}
+
+# Does what the protocol asked, in order: a piece is on disk before the HAVEs after it are sent.
+fn perform(p: Peer, outs: list[core.Out]) -> result[void] uses Disk, Net {
+    for o in outs {
+        match o {
+            case save(s) {
+                try fs.write_bytes(store.part_path(p.name, s.piece), s.data);
+            }
+            case upload(u) {
+                act(p, core.Out.send { link: u.link, data: piece_frame(p, u.piece) });
+            }
+            case send(_), close(_) {
+                act(p, o);
+            }
+        }
+    }
+    return ok();
+}
+
+fn act(p: Peer, o: core.Out) uses Net {
+    match o {
+        case send(s) {
+            if has(p.wires, s.link) {
+                match write_all(p.wires[s.link].sock, s.data) {
+                    case ok() {
+                    }
+                    case err(_) {
+                        close_link(p, s.link);
+                    }
+                }
+            }
+        }
+        case close(id) {
+            close_link(p, id);
+        }
+        case save(_), upload(_) {
+        }
+    }
+}
+
+fn close_link(p: Peer, id: int) {
+    core.drop(p.c, id);
+    if has(p.wires, id) {
+        close_sock(p.wires[id].sock);
+        remove(p.wires, id);
+    }
+}
+
+fn announce_body(c: core.Core, stopped: bool) -> str {
+    let fields = format(
+        "\"swarm\": \"{}\", \"port\": {}, \"left\": {}",
+        bytes.to_hex(c.id),
+        c.port,
+        store.left(c)
+    );
+    if stopped {
+        return "{" + fields + ", \"stopped\": true}";
+    }
+    return "{" + fields + "}";
+}
+
+fn parse_listing(body: str) -> result[Listing] {
+    return json.from_json(try json.parse_json(body));
+}
+
+# Tells the tracker where we are and what we lack, then dials the peers we are not connected to.
+fn announce(p: Peer) uses clock, Net {
+    set p.next_announce = now_ms() + p.interval_ms;
+    match post_announce(p, false) {
+        case ok(found) {
+            set p.interval_ms = found.interval_ms;
+            set p.next_announce = now_ms() + found.interval_ms;
+            for e in found.peers {
+                if not core.known(p.c, e.port) and len(p.c.links) < core.max_links {
+                    dial(p, e.port);
+                }
+            }
+        }
+        case err(_) {
+        }
+    }
+}
+
+fn post_announce(p: Peer, stopped: bool) -> result[Listing] uses Net {
+    let headers = [new http.Header { name: "Content-Type", value: "application/json" }];
+    let r = try http.send(
+        "POST",
+        p.tracker + "/announce",
+        headers,
+        announce_body(p.c, stopped),
+        2000
+    );
+    return parse_listing(r.body);
+}
+
+fn dial(p: Peer, port: int) uses Net {
+    match tcp.connect("127.0.0.1", port, 1000) {
+        case ok(conn) {
+            add_link(p, Sock.dialed(conn), port);
+        }
+        case err(_) {
+        }
+    }
+}
+
+fn read_exact(s: Sock, n: int, timeout_ms: int) -> result[bytes, tcp.TcpError] uses Net {
+    match s {
+        case dialed(c) {
+            return tcp.read_exact(c, n, timeout_ms);
+        }
+        case accepted(c) {
+            return tcp.read_exact(c, n, timeout_ms);
+        }
+    }
+}
+
+fn write_all(s: Sock, data: bytes) -> result[void, tcp.TcpError] uses Net {
+    match s {
+        case dialed(c) {
+            return tcp.write_all(c, data, 5000);
+        }
+        case accepted(c) {
+            return tcp.write_all(c, data, 5000);
+        }
+    }
+}
+
+fn close_sock(s: Sock) {
+    match s {
+        case dialed(c) {
+            tcp.close_conn(c);
+        }
+        case accepted(c) {
+            tcp.close_conn(c);
+        }
+    }
+}

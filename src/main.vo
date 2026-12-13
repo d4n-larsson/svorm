@@ -1,0 +1,132 @@
+import manifest;
+import peer;
+import std.fs;
+import std.web;
+import tracker;
+
+const announce_var = "SWARM_ANNOUNCE_MS";
+const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
+const usage = "usage: swarm make NAME [PIECE_SIZE] | swarm tracker | swarm peer NAME";
+
+fn main() -> result[void]
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, env(announce_var, timeout_var), serve("0", "18480") {
+    let a = args();
+    if not usage_ok(a) {
+        eprint(usage);
+        exit(2);
+    }
+    if a[0] == "make" {
+        return make(a[1], piece_size_arg(a));
+    }
+    if a[0] == "tracker" {
+        let interval = try setting(announce_var, env(announce_var), 30000);
+        let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(interval));
+        return web.serve_app("18480", 1, setup, tracker.app());
+    }
+    let timeout_ms = try setting(timeout_var, env(timeout_var), 10000);
+    let name = try checked_name(a[1]);
+    let text = try map_err(
+        read_file("data/" + name + ".swarm"),
+        fn(e) => "cannot read data/" + name + ".swarm: " + e
+    );
+    let m = try manifest.parse(name, text);
+    return peer.run(new peer.Settings { m: m, timeout_ms: timeout_ms });
+}
+
+# Whether the arguments are a command with the right number of arguments.
+fn usage_ok(a: list[str]) -> bool {
+    if len(a) == 0 {
+        return false;
+    }
+    match a[0] {
+        case "make" {
+            return len(a) == 2 or len(a) == 3;
+        }
+        case "tracker" {
+            return len(a) == 1;
+        }
+        case "peer" {
+            return len(a) == 2;
+        }
+        else {
+            return false;
+        }
+    }
+}
+
+fn piece_size_arg(a: list[str]) -> str {
+    if len(a) == 3 {
+        return a[2];
+    }
+    return str(manifest.default_piece_size);
+}
+
+# A setting from the environment: its default when unset, else a positive integer.
+fn setting(name: str, value: result[str], default: int) -> result[int] {
+    match value {
+        case ok(text) {
+            match parse_int(text) {
+                case ok(n) {
+                    if n > 0 {
+                        return ok(n);
+                    }
+                }
+                case err(_) {
+                }
+            }
+            return err(name + ": must be a positive integer");
+        }
+        case err(_) {
+            return ok(default);
+        }
+    }
+}
+
+fn checked_name(name: str) -> result[str] {
+    if not manifest.valid_name(name) {
+        return err("bad name: " + name);
+    }
+    return ok(name);
+}
+
+fn checked_piece_size(text: str) -> result[int] {
+    let n = try map_err(parse_int(text), fn(e) => "bad piece size: " + text);
+    if not manifest.valid_piece_size(n) {
+        return err("bad piece size: " + text + " (a power of two from 16384 to 1048576)");
+    }
+    return ok(n);
+}
+
+fn make(name_arg: str, size_arg: str) -> result[void] uses console, file.read, file.write {
+    let name = try checked_name(name_arg);
+    let piece_size = try checked_piece_size(size_arg);
+    let data = try map_err(
+        fs.read_bytes("data/" + name),
+        fn(e) => "cannot read data/" + name + ": " + e
+    );
+    if len(data) == 0 {
+        return err("data/" + name + " is empty");
+    }
+    let m = manifest.build(name, data, piece_size);
+    try write_file("data/" + name + ".swarm", manifest.encode(m));
+    print(m.id);
+    return ok();
+}
+
+test "commands, settings and piece sizes" {
+    expect(usage_ok(["make", "a.bin"]));
+    expect(usage_ok(["make", "a.bin", "16384"]));
+    expect(not usage_ok(["make"]));
+    expect(not usage_ok(["peer"]));
+    expect(not usage_ok(["tracker", "x"]));
+    expect(not usage_ok(["frobnicate"]));
+    expect(not usage_ok([]));
+    expect_eq(setting("X", err("not set"), 7), ok(7));
+    expect_eq(setting("X", ok("250"), 7), ok(250));
+    expect_eq(setting("X", ok("0"), 7), err("X: must be a positive integer"));
+    expect_eq(setting("X", ok("-5"), 7), err("X: must be a positive integer"));
+    expect_eq(setting("X", ok("soon"), 7), err("X: must be a positive integer"));
+    expect_eq(checked_piece_size("32768"), ok(32768));
+    expect(checked_piece_size("1000") != ok(1000));
+    expect(checked_name("../a.bin") != ok("../a.bin"));
+}

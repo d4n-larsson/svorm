@@ -1,0 +1,420 @@
+import manifest;
+import rarest;
+import std.bytes;
+import std.crypto;
+import wire;
+
+# A request waiting for its answer.
+export record Req {
+    piece: int;
+    sent: int;
+}
+
+# One connection, as the protocol sees it.
+export record Link {
+    id: int;
+    # The peer's listening port: the one dialed, or the one in its HELLO; 0 while unknown.
+    port: int;
+    # 0: waiting for the HELLO, 1: for the BITFIELD, 2: open.
+    stage: int;
+    owned: list[bool];
+    asked: list[Req];
+    # Piece -> the time until which it is not requested on this link again (after a BUSY).
+    blocked: map[int, int];
+}
+
+# What the connections must do: send bytes, close, send a piece we have (read from disk), or store a
+# checked piece before anything after it.
+export variant Out {
+    send {
+        link: int;
+        data: bytes;
+    }
+    close(int);
+    upload {
+        link: int;
+        piece: int;
+    }
+    save {
+        piece: int;
+        data: bytes;
+    }
+}
+
+# A peer's state: the swarm, our pieces, the links, the bans.
+export record Core {
+    n: int;
+    size: int;
+    piece_size: int;
+    hashes: list[bytes];
+    id: bytes;
+    port: int;
+    timeout_ms: int;
+    ours: list[bool];
+    links: list[Link];
+    banned: map[int, bool];
+    pending: list[bool];
+}
+
+export const max_links = 30;
+export const max_asked = 4;
+export const busy_ms = 1000;
+
+fn falses(n: int) -> list[bool] {
+    let xs = new list[bool];
+    for _ in 0..n {
+        push(xs, false);
+    }
+    return xs;
+}
+
+export fn new_core(m: manifest.Manifest, port: int, timeout_ms: int) -> Core {
+    let n = len(m.pieces);
+    return new Core {
+        n: n,
+        size: m.size,
+        piece_size: m.piece_size,
+        hashes: manifest.raw_hashes(m),
+        id: value_or(bytes.from_hex(m.id), bytes.from_text("")),
+        port: port,
+        timeout_ms: timeout_ms,
+        ours: falses(n),
+        links: [],
+        banned: new map[int, bool],
+        pending: falses(n)
+    };
+}
+
+fn fits(c: Core, i: int, data: bytes) -> bool {
+    return len(data) == manifest.piece_len(c.size, c.piece_size, i) and crypto.sha256(data) == c.hashes[i];
+}
+
+# Takes piece i if data is it; whether it was.
+export fn offer(c: Core, i: int, data: bytes) -> bool {
+    if not fits(c, i, data) {
+        return false;
+    }
+    set c.ours[i] = true;
+    return true;
+}
+
+export fn complete(c: Core) -> bool {
+    return all(c.ours, fn(x) => x);
+}
+
+fn find_link(c: Core, id: int) -> int {
+    for k, l in c.links {
+        if l.id == id {
+            return k;
+        }
+    }
+    return -1;
+}
+
+# Whether a link to the peer listening on port is open, or the peer is banned.
+export fn known(c: Core, port: int) -> bool {
+    return has(c.banned, port) or port == c.port or any(c.links, fn(l) => l.port == port);
+}
+
+# A new connection, dialed to port (or accepted: port 0): send HELLO and BITFIELD.
+export fn open_link(c: Core, id: int, port: int) -> list[Out] {
+    push(c.links, new Link {
+        id: id,
+        port: port,
+        stage: 0,
+        owned: falses(c.n),
+        asked: [],
+        blocked: new map[int, int]
+    });
+    let hello = wire.encode(wire.hello, c.id + bytes.from_uint_be(c.port, 2));
+    return [
+        Out.send { link: id, data: hello },
+        Out.send { link: id, data: wire.encode(wire.bitfield, wire.to_bits(c.ours)) }
+    ];
+}
+
+# Forgets a link that closed: its requests go back to the pool.
+export fn drop(c: Core, id: int) {
+    let k = find_link(c, id);
+    if k < 0 {
+        return;
+    }
+    for r in c.links[k].asked {
+        set c.pending[r.piece] = false;
+    }
+    set c.links = filter(c.links, fn(l) => l.id != id);
+}
+
+fn close(c: Core, id: int) -> list[Out] {
+    drop(c, id);
+    return [Out.close(id)];
+}
+
+fn ban(c: Core, l: Link) -> list[Out] {
+    if l.port > 0 {
+        set c.banned[l.port] = true;
+    }
+    return close(c, l.id);
+}
+
+fn well_formed(c: Core, kind: int, payload: bytes) -> bool {
+    let want = wire.payload_len(kind, c.n);
+    return want == len(payload) or (want == -1 and len(payload) >= 4);
+}
+
+# A frame received on a link.
+export fn on_frame(c: Core, id: int, kind: int, payload: bytes, now: int) -> list[Out] {
+    let k = find_link(c, id);
+    if k < 0 {
+        return [];
+    }
+    let l = c.links[k];
+    if not well_formed(c, kind, payload) {
+        return close(c, id);
+    }
+    if l.stage == 0 {
+        return on_hello(c, l, kind, payload);
+    }
+    if l.stage == 1 {
+        if kind != wire.bitfield {
+            return close(c, id);
+        }
+        set l.owned = wire.from_bits(payload, c.n);
+        set l.stage = 2;
+        return [];
+    }
+    if kind == wire.hello or kind == wire.bitfield {
+        return close(c, id);
+    }
+    let i = bytes.to_uint_be(payload, 0, 4);
+    if i >= c.n {
+        return close(c, id);
+    }
+    return on_indexed(c, l, kind, i, payload, now);
+}
+
+fn on_hello(c: Core, l: Link, kind: int, payload: bytes) -> list[Out] {
+    if kind != wire.hello or slice(payload, 0, 32) != c.id {
+        return close(c, l.id);
+    }
+    let port = bytes.to_uint_be(payload, 32, 2);
+    if has(c.banned, port) {
+        return close(c, l.id);
+    }
+    set l.port = port;
+    set l.stage = 1;
+    return [];
+}
+
+fn on_indexed(c: Core, l: Link, kind: int, i: int, payload: bytes, now: int) -> list[Out] {
+    if kind == wire.have {
+        set l.owned[i] = true;
+        return [];
+    }
+    if kind == wire.request {
+        if not c.ours[i] {
+            return close(c, l.id);
+        }
+        return [Out.upload { link: l.id, piece: i }];
+    }
+    let r = asked_index(l, i);
+    if kind == wire.busy {
+        if r >= 0 {
+            release(c, l, r);
+            set l.blocked[i] = now + busy_ms;
+        }
+        return [];
+    }
+    let data = slice(payload, 4, len(payload));
+    if r < 0 or not fits(c, i, data) {
+        return ban(c, l);
+    }
+    release(c, l, r);
+    set c.ours[i] = true;
+    let outs = [Out.save { piece: i, data: data }];
+    for other in c.links {
+        push(outs, Out.send { link: other.id, data: wire.index_frame(wire.have, i) });
+    }
+    return outs;
+}
+
+fn asked_index(l: Link, i: int) -> int {
+    for k, r in l.asked {
+        if r.piece == i {
+            return k;
+        }
+    }
+    return -1;
+}
+
+fn release(c: Core, l: Link, r: int) {
+    set c.pending[l.asked[r].piece] = false;
+    let rest = slice(l.asked, 0, r);
+    for x in slice(l.asked, r + 1, len(l.asked)) {
+        push(rest, x);
+    }
+    set l.asked = rest;
+}
+
+# Closes links whose oldest request waited too long, then fills every open link up to 4 requests,
+# rarest first; r seeds the choice among equally rare pieces.
+export fn tick(c: Core, now: int, r: int) -> list[Out] {
+    let outs = new list[Out];
+    for l in c.links {
+        if len(l.asked) > 0 and now - l.asked[0].sent >= c.timeout_ms {
+            for o in close(c, l.id) {
+                push(outs, o);
+            }
+        }
+    }
+    if complete(c) {
+        return outs;
+    }
+    let open = filter(c.links, fn(l) => l.stage == 2);
+    let counts = rarest.holders(map(open, fn(l) => l.owned), c.n);
+    var seed = r;
+    for l in open {
+        let skip = slice(c.pending, 0, c.n);
+        for i, until in l.blocked {
+            if until > now {
+                set skip[i] = true;
+            }
+        }
+        while len(l.asked) < max_asked {
+            set seed = (seed * 1103515245 + 12345) % 2147483648;
+            let i = rarest.pick(c.ours, l.owned, skip, counts, seed / 65536);
+            if i < 0 {
+                break;
+            }
+            set skip[i] = true;
+            set c.pending[i] = true;
+            push(l.asked, new Req { piece: i, sent: now });
+            push(outs, Out.send { link: l.id, data: wire.index_frame(wire.request, i) });
+        }
+    }
+    return outs;
+}
+
+fn sample(n: int) -> bytes {
+    let xs = new list[int];
+    for i in 0..n {
+        push(xs, (i * 31 + i / 7) % 256);
+    }
+    return bytes.from_ints(xs);
+}
+
+fn sent_kinds(outs: list[Out], id: int) -> list[int] {
+    let kinds = new list[int];
+    for o in outs {
+        match o {
+            case send(s) {
+                if s.link == id {
+                    push(kinds, s.data[4]);
+                }
+            }
+            case close(_), save(_), upload(_) {
+            }
+        }
+    }
+    return kinds;
+}
+
+fn hello_from(c: Core, port: int) -> bytes {
+    return c.id + bytes.from_uint_be(port, 2);
+}
+
+fn piece_payload(data: bytes, i: int) -> bytes {
+    return bytes.from_uint_be(i, 4) + slice(data, i * 16384, min(len(data), (i + 1) * 16384));
+}
+
+test "a getter keeps 4 requests per link, checks pieces, announces them and bans a liar" {
+    let data = sample(16384 * 9 + 5);
+    let c = new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    expect_eq(sent_kinds(open_link(c, 1, 7001), 1), [wire.hello, wire.bitfield]);
+    expect_eq(on_frame(c, 1, wire.hello, hello_from(c, 7001), 0), []);
+    let everything = wire.to_bits([true, true, true, true, true, true, true, true, true, true]);
+    expect_eq(on_frame(c, 1, wire.bitfield, everything, 0), []);
+    let first = tick(c, 10, 3);
+    expect_eq(sent_kinds(first, 1), [wire.request, wire.request, wire.request, wire.request]);
+    expect_eq(tick(c, 20, 4), []);
+    let i = c.links[0].asked[0].piece;
+    let got = on_frame(c, 1, wire.piece, piece_payload(data, i), 30);
+    expect_eq(
+        got[0],
+        Out.save { piece: i, data: slice(piece_payload(data, i), 4, len(piece_payload(data, i))) }
+    );
+    expect_eq(sent_kinds(got, 1), [wire.have]);
+    expect(c.ours[i]);
+    expect_eq(len(tick(c, 40, 5)), 1);
+    let j = c.links[0].asked[0].piece;
+    let lie = bytes.from_uint_be(j, 4) + bytes.from_uint_be(0, 8) + slice(piece_payload(data, j), 12, 16388);
+    expect_eq(on_frame(c, 1, wire.piece, lie, 50), [Out.close(1)]);
+    expect(has(c.banned, 7001));
+    expect(known(c, 7001));
+    expect_eq(c.pending, [false, false, false, false, false, false, false, false, false, false]);
+    let _ = open_link(c, 2, 0);
+    expect_eq(on_frame(c, 2, wire.hello, hello_from(c, 7001), 60), [Out.close(2)]);
+}
+
+test "a piece that answers no request bans; a request for a piece we lack closes" {
+    let data = sample(16384 * 3);
+    let c = new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    let _ = open_link(c, 1, 0);
+    let _ = on_frame(c, 1, wire.hello, hello_from(c, 7002), 0);
+    let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([true, true, true]), 0);
+    expect_eq(on_frame(c, 1, wire.piece, piece_payload(data, 2), 5), [Out.close(1)]);
+    expect(has(c.banned, 7002));
+    let _ = open_link(c, 2, 0);
+    let _ = on_frame(c, 2, wire.hello, hello_from(c, 7003), 0);
+    let _ = on_frame(c, 2, wire.bitfield, wire.to_bits([false, false, false]), 0);
+    expect_eq(on_frame(c, 2, wire.request, bytes.from_uint_be(1, 4), 5), [Out.close(2)]);
+    let _ = open_link(c, 3, 0);
+    expect_eq(on_frame(c, 3, wire.request, bytes.from_uint_be(0, 4), 5), [Out.close(3)]);
+    let _ = open_link(c, 4, 0);
+    expect_eq(
+        on_frame(
+            c,
+            4,
+            wire.hello,
+            bytes.from_uint_be(0, 8) + bytes.from_uint_be(0, 8) + bytes.from_uint_be(0, 8) + bytes.from_uint_be(0, 8) + bytes.from_uint_be(7004, 2),
+            5
+        ),
+        [Out.close(4)]
+    );
+    expect_eq(len(c.links), 0);
+}
+
+test "a seeder answers requests for the pieces it has, and closes on others" {
+    let data = sample(16384 * 2 + 10);
+    let c = new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    for i in 0..3 {
+        expect(offer(c, i, slice(data, i * 16384, min(len(data), (i + 1) * 16384))));
+    }
+    expect(complete(c));
+    let _ = open_link(c, 1, 0);
+    let _ = on_frame(c, 1, wire.hello, hello_from(c, 7005), 0);
+    let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([false, false, false]), 0);
+    let answer = on_frame(c, 1, wire.request, bytes.from_uint_be(2, 4), 1);
+    expect_eq(answer, [Out.upload { link: 1, piece: 2 }]);
+    expect_eq(on_frame(c, 1, wire.request, bytes.from_uint_be(3, 4), 1), [Out.close(1)]);
+}
+
+test "after a BUSY a piece waits a second on that link; a silent link times out" {
+    let data = sample(16384 * 2);
+    let c = new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    let _ = open_link(c, 1, 7006);
+    let _ = on_frame(c, 1, wire.hello, hello_from(c, 7006), 0);
+    let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([true, true]), 0);
+    expect_eq(len(tick(c, 0, 1)), 2);
+    expect_eq(on_frame(c, 1, wire.busy, bytes.from_uint_be(0, 4), 100), []);
+    expect_eq(
+        on_frame(c, 1, wire.piece, piece_payload(data, 1), 100)[0],
+        Out.save { piece: 1, data: slice(data, 16384, 32768) }
+    );
+    expect_eq(tick(c, 500, 1), []);
+    expect_eq(sent_kinds(tick(c, 1100, 1), 1), [wire.request]);
+    expect_eq(tick(c, 2599, 1), []);
+    expect_eq(tick(c, 2600, 1), [Out.close(1)]);
+    expect_eq(c.pending, [false, false]);
+    expect_eq(c.ours, [false, true]);
+}

@@ -1,0 +1,146 @@
+import std.bytes;
+
+export const hello = 0;
+export const bitfield = 1;
+export const have = 2;
+export const request = 3;
+export const piece = 4;
+export const busy = 5;
+
+# One message: its kind and payload.
+export record Frame {
+    kind: int;
+    payload: bytes;
+}
+
+# The frame on the wire: a 4-byte big-endian length, the kind, the payload.
+export fn encode(kind: int, payload: bytes) -> bytes {
+    return bytes.from_uint_be(1 + len(payload), 4) + bytes.from_ints([kind]) + payload;
+}
+
+export fn index_frame(kind: int, i: int) -> bytes {
+    return encode(kind, bytes.from_uint_be(i, 4));
+}
+
+# The first frame in buf, if it is all there.
+export fn decode(buf: bytes) -> result[Frame] {
+    if len(buf) < 4 {
+        return err("short");
+    }
+    let n = bytes.to_uint_be(buf, 0, 4);
+    if n < 1 {
+        return err("empty frame");
+    }
+    if len(buf) < 4 + n {
+        return err("short");
+    }
+    return ok(new Frame { kind: buf[4], payload: slice(buf, 5, 4 + n) });
+}
+
+# Whether a frame length from the wire is allowed.
+export fn valid_length(n: int, piece_size: int) -> bool {
+    return n >= 1 and n <= 5 + piece_size;
+}
+
+fn pow2(k: int) -> int {
+    var p = 1;
+    for _ in 0..k {
+        set p = p * 2;
+    }
+    return p;
+}
+
+# The BITFIELD payload of a set of pieces: bit 0x80 >> (i % 8) of byte i / 8.
+export fn to_bits(owned: list[bool]) -> bytes {
+    let out = new list[int];
+    for _ in 0..(len(owned) + 7) / 8 {
+        push(out, 0);
+    }
+    for i, h in owned {
+        if h {
+            set out[i / 8] = out[i / 8] + pow2(7 - i % 8);
+        }
+    }
+    return bytes.from_ints(out);
+}
+
+# The pieces of a BITFIELD payload for n pieces.
+export fn from_bits(b: bytes, n: int) -> list[bool] {
+    let out = new list[bool];
+    for i in 0..n {
+        push(out, b[i / 8] / pow2(7 - i % 8) % 2 == 1);
+    }
+    return out;
+}
+
+# The right payload length of a kind for n pieces, -1 for any (PIECE: at least 4), -2 for an unknown kind.
+export fn payload_len(kind: int, n: int) -> int {
+    match kind {
+        case 0 {
+            return 34;
+        }
+        case 1 {
+            return (n + 7) / 8;
+        }
+        case 2, 3, 5 {
+            return 4;
+        }
+        case 4 {
+            return -1;
+        }
+        else {
+            return -2;
+        }
+    }
+}
+
+prop "a frame encodes and decodes back, and a frame cut short does not" (
+    kind: int,
+    payload: list[int],
+    cut: int
+) {
+    assume(kind >= 0 and kind <= 255);
+    let raw = bytes.from_ints(map(payload, fn(x) => (x % 256 + 256) % 256));
+    let wire = encode(kind, raw);
+    expect_eq(decode(wire), ok(new Frame { kind: kind, payload: raw }));
+    let short = slice(wire, 0, (cut % len(wire) + len(wire)) % len(wire));
+    expect(decode(short) != ok(new Frame { kind: kind, payload: raw }));
+    expect_eq(decode(short), err("short"));
+}
+
+prop "a set of pieces to a BITFIELD and back is the same set, the spare bits 0" (
+    owned: list[bool]
+) {
+    let b = to_bits(owned);
+    expect_eq(len(b), (len(owned) + 7) / 8);
+    expect_eq(from_bits(b, len(owned)), owned);
+    let padded = from_bits(b, len(b) * 8);
+    for i in len(owned)..len(padded) {
+        expect(not padded[i]);
+    }
+}
+
+test "bit order and frame lengths" {
+    expect_eq(
+        bytes.to_ints(to_bits([
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true
+        ])),
+        [128, 64]
+    );
+    expect_eq(bytes.to_ints(index_frame(request, 258)), [0, 0, 0, 5, 3, 0, 0, 1, 2]);
+    expect(valid_length(16389, 16384));
+    expect(not valid_length(16390, 16384));
+    expect(not valid_length(0, 16384));
+    expect_eq(decode(bytes.from_ints([0, 0, 0, 0])), err("empty frame"));
+    expect_eq(payload_len(9, 10), -2);
+    expect_eq(payload_len(1, 9), 2);
+}
