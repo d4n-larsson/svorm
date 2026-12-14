@@ -80,9 +80,14 @@ export fn build(name: str, data: bytes, piece_size: int) -> Manifest {
             start + piece_len(len(data), piece_size, i)
         )));
     }
+    return from_hashes(name, len(data), piece_size, hashes);
+}
+
+# The manifest of a file of size bytes whose pieces have these hashes.
+export fn from_hashes(name: str, size: int, piece_size: int, hashes: list[bytes]) -> Manifest {
     return new Manifest {
         name: name,
-        size: len(data),
+        size: size,
         piece_size: piece_size,
         pieces: map(hashes, fn(h) => bytes.to_hex(h)),
         tracker: tracker_url,

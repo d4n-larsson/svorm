@@ -30,6 +30,7 @@ core.vo:well_formed pure
 core.vo:zero_hello pure
 main.vo:checked_name pure
 main.vo:checked_piece_size pure
+main.vo:file_size uses file.read
 main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_REQUEST_TIMEOUT_MS"), serve("0", "18480")
 main.vo:make uses console, file.read, file.write
 main.vo:piece_size_arg pure
@@ -39,6 +40,7 @@ main.vo:usage_ok pure
 manifest.vo:build pure
 manifest.vo:concat_all pure
 manifest.vo:encode pure
+manifest.vo:from_hashes pure
 manifest.vo:is_hash pure
 manifest.vo:parse pure
 manifest.vo:piece_count pure
@@ -53,6 +55,15 @@ manifest.vo:test "the swarm file of a small file with a short last piece" pure
 manifest.vo:tracker_port pure
 manifest.vo:valid_name pure
 manifest.vo:valid_piece_size pure
+meter.vo:announced pure
+meter.vo:got pure
+meter.vo:measure pure
+meter.vo:new_meter pure
+meter.vo:sent pure
+meter.vo:test "speeds: every second, or at once while nothing moved" pure
+paint.vo:paint pure
+paint.vo:plain pure
+paint.vo:test "spans are cut at the width, wide characters whole" pure
 peer.vo:accept_one uses net("127.0.0.1"), serve("0")
 peer.vo:act uses net("127.0.0.1"), serve("0")
 peer.vo:add_link uses net("127.0.0.1"), serve("0")
@@ -81,27 +92,24 @@ rarest.vo:holders pure
 rarest.vo:pick pure
 rarest.vo:prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" pure
 rarest.vo:test "rarest first prefers the pieces fewest peers have, at random among them" pure
-screen.vo:announced pure
 screen.vo:bar pure
 screen.vo:draw uses console
-screen.vo:duration pure
-screen.vo:got pure
-screen.vo:human pure
-screen.vo:measure pure
-screen.vo:new_meter pure
-screen.vo:owned_left pure
-screen.vo:paint pure
+screen.vo:due pure
+screen.vo:frame pure
 screen.vo:peer_rows pure
-screen.vo:percent pure
 screen.vo:piece_map pure
+screen.vo:plural pure
 screen.vo:render pure
 screen.vo:row pure
-screen.vo:sent pure
+screen.vo:sample_core pure
 screen.vo:start uses console
 screen.vo:stop uses console
+screen.vo:test "one screen, exactly" pure
+screen.vo:test "the screen fills the terminal, never wider, and shows progress, speeds and peers" pure
 screen.vo:tracker_spans pure
 store.vo:assembly_path pure
 store.vo:file_path pure
+store.vo:lacking pure
 store.vo:left pure
 store.vo:part_path pure
 store.vo:parts_dir pure
@@ -122,6 +130,10 @@ tracker.vo:swarm uses clock
 tracker.vo:test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock
 tracker.vo:test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock
 tracker.vo:unfit pure
+units.vo:duration pure
+units.vo:human pure
+units.vo:percent pure
+units.vo:test "sizes and times read as people write them" pure
 wire.vo:decode pure
 wire.vo:encode pure
 wire.vo:from_bits pure

@@ -1,5 +1,6 @@
 import manifest;
 import peer;
+import std.crypto;
 import std.fs;
 import std.web;
 import tracker;
@@ -100,17 +101,38 @@ fn checked_piece_size(text: str) -> result[int] {
 fn make(name_arg: str, size_arg: str) -> result[void] uses console, file.read, file.write {
     let name = try checked_name(name_arg);
     let piece_size = try checked_piece_size(size_arg);
-    let data = try map_err(
-        fs.read_bytes("data/" + name),
-        fn(e) => "cannot read data/" + name + ": " + e
-    );
-    if len(data) == 0 {
-        return err("data/" + name + " is empty");
+    let path = "data/" + name;
+    let size = try file_size(path);
+    let hashes = new list[bytes];
+    for i in 0..manifest.piece_count(size, piece_size) {
+        let piece = try map_err(
+            fs.read_at(path, i * piece_size, manifest.piece_len(size, piece_size, i)),
+            fn(e) => "cannot read " + path + ": " + e
+        );
+        push(hashes, crypto.sha256(piece));
     }
-    let m = manifest.build(name, data, piece_size);
+    let m = manifest.from_hashes(name, size, piece_size, hashes);
     try write_file("data/" + name + ".swarm", manifest.encode(m));
     print(m.id);
     return ok();
+}
+
+# The size of the file to share, one piece at a time: it may be larger than memory.
+fn file_size(path: str) -> result[int] uses file.read {
+    match try map_err(fs.info(path), fn(e) => "cannot read " + path + ": " + e) {
+        case file(n) {
+            if n == 0 {
+                return err(path + " is empty");
+            }
+            return ok(n);
+        }
+        case missing {
+            return err("cannot read " + path + ": no such file");
+        }
+        case directory, other {
+            return err("cannot read " + path + ": not a file");
+        }
+    }
 }
 
 test "commands, settings and piece sizes" {
