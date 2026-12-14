@@ -38,9 +38,9 @@ const wait_ms = 100;
 # A dial includes the TLS handshake: a few round trips.
 const dial_ms = 1500;
 
-# ponytail: vo's tcp.accept does a TLS listener's handshake within its limit, so a client that connects
-# and stays silent holds the loop this long; asked for a handshake that does not block accept (vo).
-const accept_ms = 1000;
+# accept returns at once after tcp.wait: the TLS handshake runs in the connection's first reads, and a
+# client that stays silent only times out there.
+const accept_ms = 1;
 
 # The most connections over all swarms: tcp.wait takes 256 at most, the listener included.
 const max_wires = 250;

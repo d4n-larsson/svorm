@@ -8,6 +8,7 @@ on each [release](https://github.com/d4n-larsson/svorm/releases), with `SHA256SU
 - **Encryption.** Peers talk over TLS. Each peer makes a self-signed certificate once in
   `data/.svorm-peer/`; its fingerprint (pin) goes with every announce, the tracker lists it, and a peer
   dials another only when its certificate has that pin. Not compatible with 0.1.0 peers or trackers.
+- Built with vo 0.35.0, the first with pinned TLS and a TLS accept that does not wait for the handshake.
 
 ## 0.1.0
 

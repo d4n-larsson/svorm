@@ -73,8 +73,7 @@ export fn create_owner(name: str, tracker: str) -> result[str] uses entropy, swa
         }
         let k = crypto.ed25519_keypair();
         try fs.make_dir(kept_dir(name));
-        try fs.write_atomic(secret_path, bytes.from_text(bytes.to_hex(k.secret)));
-        try fs.set_mode(secret_path, "600");
+        try fs.write_private(secret_path, bytes.from_text(bytes.to_hex(k.secret)));
         let kept = new Kept { key: bytes.to_hex(k.public), tracker: tracker };
         try fs.write_atomic(kept_dir(name) + "share.json", bytes.from_text(json.encode(kept)));
     }
