@@ -19,7 +19,7 @@ const port_var = "SWARM_PORT";
 const proxy_var = "SWARM_BEHIND_PROXY";
 
 # The release, MAJOR.MINOR.PATCH; the release workflow publishes only a tag `v` + this.
-const version = "0.3.0";
+const version = "0.4.0";
 const usage = "usage: svorm | svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm files | svorm get NAME | svorm share NAME | svorm follow LINK NAME | svorm version";
 
 @spec("cli")

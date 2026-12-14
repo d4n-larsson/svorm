@@ -13,7 +13,7 @@ $ sha256sum --check --ignore-missing SHA256SUMS
 svorm-linux-x86_64: OK
 $ install -m 755 svorm-linux-x86_64 ~/.local/bin/svorm
 $ svorm version
-svorm 0.3.0
+svorm 0.4.0
 ```
 
 Without `gh`, take the files from the release page, or with curl:

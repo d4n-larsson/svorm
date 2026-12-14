@@ -3,7 +3,7 @@
 Each release's section is its notes on GitHub. Binaries for Linux on x86-64, ARM64 and RISC-V 64 are
 on each [release](https://github.com/d4n-larsson/svorm/releases), with `SHA256SUMS`.
 
-## Unreleased
+## 0.4.0
 
 - **A tracker image.** Each release publishes the tracker as a container image,
   `ghcr.io/d4n-larsson/svorm`, for the three architectures. The guide has a new page, *Running a
