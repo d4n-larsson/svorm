@@ -1,0 +1,74 @@
+# An announce to the tracker: its JSON body, read and checked.
+import std.json;
+
+export record Announce {
+    swarm: str;
+    port: int;
+    left: int;
+    stopped: bool;
+}
+
+export fn is_hex_id(s: str) -> bool {
+    if len(s) != 64 {
+        return false;
+    }
+    for c in s {
+        if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn int_member(fields: map[str, json.Json], key: str) -> result[int] {
+    if not has(fields, key) {
+        return err(key + " is missing");
+    }
+    match fields[key] {
+        case integer(n) {
+            return ok(n);
+        }
+        case null, boolean(_), number(_), text(_), array(_), object(_) {
+            return err(key + " is not an integer");
+        }
+    }
+}
+
+# The announce in a body, or the reason it is a 400.
+@spec("tracker/invalid")
+export fn read(body: str) -> result[Announce] {
+    let doc = try map_err(json.parse_json(body), fn(e) => "not JSON");
+    let fields = try map_err(json.as_object(doc), fn(e) => "not a JSON object");
+    if not has(fields, "swarm") {
+        return err("swarm is missing");
+    }
+    let id = try map_err(json.as_text(fields["swarm"]), fn(e) => "swarm is not text");
+    var stopped = false;
+    if has(fields, "stopped") {
+        set stopped = try map_err(
+            json.as_bool(fields["stopped"]),
+            fn(e) => "stopped is not true or false"
+        );
+    }
+    return ok(new Announce {
+        swarm: id,
+        port: try int_member(fields, "port"),
+        left: try int_member(fields, "left"),
+        stopped: stopped
+    });
+}
+
+# Why an announce is a 422, or "".
+@spec("tracker/invalid")
+export fn unfit(a: Announce) -> str {
+    if not is_hex_id(a.swarm) {
+        return "swarm is not 64 lowercase hex digits";
+    }
+    if a.port < 1 or a.port > 65535 {
+        return "port is not 1 to 65535";
+    }
+    if a.left < 0 {
+        return "left is negative";
+    }
+    return "";
+}

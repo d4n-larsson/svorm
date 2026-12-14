@@ -22,6 +22,9 @@ $ kill $!                                 # SIGTERM: the peer tells the tracker 
   listing is 0 for a peer that has the whole file.
 - **Restarting is safe,** `kill -9` included: a piece is on disk before it is announced, and a peer
   checks what it has at start.
+- **A share is in step** when `data/NAME/.svorm/index.json` has the tracker's version
+  (`GET /shares/KEY/version`) and every file of the index is in `data/NAME/`. A follower leaves alone
+  any file it did not put there.
 - **No output to parse while running:** the peer's screen is drawn only on a terminal. Use the tracker's
   `GET /swarms/ID` and the files in `data/`.
 
@@ -31,7 +34,9 @@ $ kill $!                                 # SIGTERM: the peer tells the tracker 
 |---|---|
 | `svorm make NAME [PIECE_SIZE]` | writes `data/NAME.swarm` for `data/NAME`, prints the id |
 | `svorm tracker` | the tracker, until SIGTERM |
-| `svorm peer [NAME...]` | shares the NAMEs, or every `data/*.swarm`, until SIGTERM |
+| `svorm peer [NAME...]` | shares the NAMEs (swarm files or shares), or everything in `data/`, until SIGTERM |
+| `svorm share NAME` | makes `data/NAME/` a share owned here; stdout: its link `svorm:KEY@TRACKER` |
+| `svorm follow LINK NAME` | makes `data/NAME/` follow LINK; `peer` then keeps it in step |
 
 | Variable | For | Default |
 |---|---|---|
@@ -46,7 +51,9 @@ $ kill $!                                 # SIGTERM: the peer tells the tracker 
 |---|---|
 | `error: cannot read data/NAME: no such file` | `make` without the file in `data/` |
 | `error: bad piece size: N (...)` | PIECE_SIZE is not a power of two from 16384 to 1048576 |
-| `error: no swarm files in data/` | `peer` with no NAME and no `data/*.swarm` |
+| `error: nothing to share in data/: ...` | `peer` with no NAME, no `data/*.swarm` and no share |
+| `error: a link is svorm:KEY@TRACKER, ...` | a bad LINK |
+| `error: data/NAME is another share already` | `follow` into a folder that follows another share |
 | `error: NAME is named twice` | the same NAME twice |
 | `error: A and B are the same swarm` | two swarm files with one id |
 | `error: NAME: swarm file: ...` | a swarm file that does not check out |

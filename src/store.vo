@@ -11,14 +11,24 @@ export fn parts_dir(name: str) -> str {
     return "data/." + name + ".parts/";
 }
 
+# Where piece i waits in a parts directory.
 @spec("peer/storage")
-export fn part_path(name: str, i: int) -> str {
-    return parts_dir(name) + str(i);
+export fn part_path(parts: str, i: int) -> str {
+    return parts + str(i);
 }
 
 # The complete file while it is being put together.
-export fn assembly_path(name: str) -> str {
-    return parts_dir(name) + "whole";
+export fn assembly_path(parts: str) -> str {
+    return parts + "whole";
+}
+
+# The directory a file is in: "" for a file in the working directory.
+export fn parent(path: str) -> str {
+    var k = len(path) - 1;
+    while k >= 0 and byte_at(path, k) != 47 {
+        set k = k - 1;
+    }
+    return slice(path, 0, max(0, k));
 }
 
 # The bytes we still lack.
@@ -56,6 +66,8 @@ test "the bytes left count the short last piece; pieces live beside the file" {
     set c.ours[1] = true;
     set c.ours[2] = true;
     expect_eq(left(c), 0);
-    expect_eq(part_path("f.bin", 2), "data/.f.bin.parts/2");
+    expect_eq(part_path(parts_dir("f.bin"), 2), "data/.f.bin.parts/2");
+    expect_eq(parent("data/photos/2026/a.jpg"), "data/photos/2026");
+    expect_eq(parent("a"), "");
     expect_eq(file_path("f.bin"), "data/f.bin");
 }

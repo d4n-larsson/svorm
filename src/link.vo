@@ -1,0 +1,36 @@
+# A connection of a peer process, and reading whole frames from it.
+import std.bytes;
+import std.tcp;
+import swarm;
+import wire;
+
+# A connection: the length of the frame body it waits for (0: a frame header), its swarm (-1 for one
+# that connected to us until its HELLO says which) and when it opened.
+export record Wire {
+    sock: tcp.Conn[uses net, serve];
+    want: int;
+    swarm: int;
+    opened: int;
+}
+
+# The next whole frame, err("wait") when it has not all come, or another err when the connection must close.
+export fn next_frame(w: Wire) -> result[wire.Frame] uses swarm.Net {
+    if w.want == 0 {
+        let head = try map_err(tcp.read_exact(w.sock, 4, 1), wait_or_close);
+        let n = bytes.to_uint_be(head, 0, 4);
+        if not wire.valid_length(n) {
+            return err("bad length");
+        }
+        set w.want = n;
+    }
+    let body = try map_err(tcp.read_exact(w.sock, w.want, 1), wait_or_close);
+    set w.want = 0;
+    return ok(new wire.Frame { kind: body[0], payload: slice(body, 1, len(body)) });
+}
+
+fn wait_or_close(e: tcp.TcpError) -> str {
+    if e == tcp.TcpError.timed_out {
+        return "wait";
+    }
+    return tcp.tcp_error_text(e);
+}

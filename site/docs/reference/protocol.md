@@ -53,6 +53,37 @@ Errors are `application/problem+json`:
 Every peer of the swarm, `{"peers": [...]}`, `[]` for an unknown one. `GET /health/live` answers 200;
 any other path is 404.
 
+## A share
+
+### The index
+
+```json
+{"share": "7d1c…c6d7", "version": 4, "name": "photos", "tracker": "http://192.168.1.10:18480",
+ "files": [{"path": "2026/beach.jpg", "size": 3000000, "piece_size": 16384, "pieces": ["…"], "id": "…"}]}
+```
+
+`share` is the owner's public key in hex, `version` grows by one with each change, and each file has
+its path in the folder, its size, piece size, piece hashes and swarm id as a swarm file has them. A
+file's piece size is the smallest power of two from 16384 to 1048576 that gives at most 2048 pieces;
+an empty file has no pieces. A path is parts of 1 to 255 bytes separated by `/`, none `.` or `..`,
+without `\` or control characters, at most 1024 bytes, never under `.svorm`.
+
+The owner signs the index's exact text with Ed25519 and passes it around as
+
+```json
+{"index": "{\"share\": …}", "sig": "64-byte signature in hex"}
+```
+
+A link is `svorm:KEY@TRACKER`.
+
+### On the tracker
+
+| Request | Answer |
+|---|---|
+| `PUT /shares/KEY` with a signed index | 200 `{"version": N}` when it is newer and checks out; 400 malformed, 403 the signature does not verify with KEY, 409 not newer, 413 over 16 MiB, 503 the tracker is full (10000 shares or 256 MiB) |
+| `GET /shares/KEY` | 200 the latest signed index, 404 none |
+| `GET /shares/KEY/version` | 200 `{"version": N}`, 0 when there is none |
+
 ## Between peers
 
 TCP, in frames: a 4-byte big-endian length *L*, then *L* bytes, the first the kind, the rest the payload.

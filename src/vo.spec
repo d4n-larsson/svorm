@@ -1,8 +1,8 @@
 # What svorm must do, one requirement per line. New behaviour starts here.
 # `vo spec status src/main.vo` runs the tests that name each requirement and says where it stands.
-cli The commands are `make NAME [PIECE_SIZE]`, `tracker` and `peer [NAME...]`. They touch only data/ in the directory they run in, the four settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve
-cli/usage Any other command, a `make` without NAME or extra arguments to `make` or `tracker` print a usage text containing `usage:` to stderr, exit status 2.
+cli The commands are `make NAME [PIECE_SIZE]`, `tracker`, `peer [NAME...]`, `share NAME` and `follow LINK NAME`. They touch only data/ in the directory they run in, the four settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
+cli/usage Any other command, a `make` without NAME, a `share` without its NAME or a `follow` without LINK and NAME, or extra arguments to `make`, `tracker`, `share` or `follow` print a usage text containing `usage:` to stderr, exit status 2.
     pure
 cli/settings SWARM_ANNOUNCE_MS (the tracker's announce interval, default 30000) and SWARM_REQUEST_TIMEOUT_MS (how long a peer's request may wait, default 10000) are milliseconds; one that is not a positive integer is `error: NAME: must be a positive integer`, exit status 1, before anything else happens. SWARM_TRACKER is the tracker `make` writes in a swarm file, default `http://127.0.0.1:18480`; one that is not a tracker URL (files/checked) is `error: SWARM_TRACKER: ` and why, exit status 1. SWARM_PORT is the port a peer listens on, so that it can be forwarded to it; unset, a free port; one that is not 1 to 65535 is `error: SWARM_PORT: must be a port from 1 to 65535`, exit status 1.
     pure
@@ -26,7 +26,7 @@ wire/frames A frame decodes back to the kind and payload it was encoded from, an
     pure
 wire/bitfield In a BITFIELD, bit 0x80 >> (i % 8) of byte i / 8 is set when the sender has piece i; it has ceil(n / 8) bytes and the spare bits are 0.
     pure
-peer A peer shares data/NAME for each NAME it is given, or for every data/NAME.swarm when it is given none, with the other peers of each swarm: it downloads what it lacks and serves what it has. All its swarms share one port and at most 250 connections, 30 for each swarm. A NAME given twice, two swarm files of the same swarm, or no swarm file at all is an error before anything else happens.
+peer A peer shares data/NAME for each NAME it is given, or for every data/NAME.swarm and every share in data/ when it is given none, with the other peers of each swarm: it downloads what it lacks and serves what it has. All its swarms share one port and at most 250 connections, 30 for each swarm. A NAME given twice, two swarm files of the same swarm, or no swarm file at all is an error before anything else happens.
 peer/opening The side that dials sends HELLO, then BITFIELD, as soon as the connection opens. The side that accepts waits for the dialer's HELLO, which names the swarm by its id, and answers with its own HELLO and BITFIELD; a first frame that is not a HELLO of a swarm the peer shares, or no HELLO within SWARM_REQUEST_TIMEOUT_MS, closes the connection. The first frame received must be a HELLO with the swarm's id, the second a BITFIELD; a HELLO or BITFIELD after those, or an index past the last piece, closes the connection.
     pure
 peer/requests A peer asks for blocks, up to 16 waiting on each connection, never more, and asks for each block on one connection at a time. It asks for the blocks nobody was asked for of the pieces it started before it starts another piece, and starts on pieces a peer announces with HAVE. After a BUSY it does not ask that peer for that piece again for 1 second.
@@ -47,6 +47,18 @@ peer/endgame Once every piece the peer lacks is started, it also asks each conne
     pure
 peer/storage A checked piece is written to disk before it is announced with HAVE to every connection, so that a peer killed and started again still has every piece it announced. Until the file is whole its pieces wait in data/.NAME.parts/; data/NAME is only ever the complete file.
 peer/left A peer announces to the tracker how many bytes it still lacks, the short last piece counted as it is.
+share A share is a folder data/NAME/ that one owner publishes and others follow: the owner's peer keeps a signed index of the folder's files, and each follower keeps a copy of them. Every file of a share is a swarm of its own.
+share/link `svorm share NAME` makes data/NAME/ a share owned here: it writes a new key pair to data/NAME/.svorm/ (the secret readable by its user only) unless one is there, and prints the share's link `svorm:KEY@TRACKER`, KEY the 64 lowercase hex digits of the public key and TRACKER the tracker (SWARM_TRACKER). `svorm follow LINK NAME` makes data/NAME/ follow the share of LINK. Neither runs the share: `svorm peer` does. A LINK that is not `svorm:`, 64 lowercase hex digits, `@` and a tracker URL is an error.
+    pure
+share/paths A path in a share is relative to its folder: parts of 1 to 255 bytes separated by `/`, none `.` or `..`, without control characters or `\`, at most 1024 bytes in all, the first part never `.svorm`.
+    pure
+share/index The index of a share is JSON: the share's key, a version, the owner's folder name, the tracker, and for each file its path, size, piece size, piece hashes and swarm id, as in a swarm file; an empty file has no pieces and needs no swarm. A file's piece size is the smallest power of two from 16384 to 1048576 that gives at most 2048 pieces. The owner signs it with Ed25519: `{"index": TEXT, "sig": HEX}`, the signature over TEXT.
+    pure
+share/checked A follower and the tracker take an index only when its signature verifies with the share's key, it is for that share, it is newer than the one they have, it names no bad path and no path twice, and its files check out as swarm files do.
+    pure
+share/owner The owner's peer looks through the folder every 5 seconds, subfolders included and .svorm left out. A file that is new or changed (its size or time) and has not changed for 5 seconds is hashed; when the files differ from the last index, the peer signs the next version and puts it on the tracker. A file that changed after it was hashed is not served until it is hashed again.
+share/follower A follower asks the tracker for the share's version every 10 seconds (every 2 while it has none) and takes a newer index. It downloads the files it lacks, each put in place only whole and checked. It deletes a file the index no longer has, or replaces one that changed, only when it put that file there itself and it is unchanged since; any other file in the way is left alone and shown as a conflict. A file already there with the right content counts as its own.
+share/tracker PUT /shares/KEY with a signed index stores it when it checks out (share/checked), 200, else 400, 403 for a bad signature or 409 for one not newer; GET /shares/KEY answers the latest (404 when there is none) and GET /shares/KEY/version `{"version": N}`. A member that has a newer index than the tracker's puts it there again. An index is at most 16 MiB (413), and the tracker holds at most 10000 shares and 256 MiB of indexes (503).
 screen On a terminal a peer draws a live screen, at most every 250 ms and never wider or taller than the terminal. For one file: the file, its progress and a map of its pieces, the speeds and bytes moved, the tracker's last answer, and each connection with how much of the file it has. For several: the total speeds and bytes moved, then a line for each file with its size, progress, speeds, connections and the tracker's last answer.
 
 # Not proven by vo tests; try them with two terminals, as README.md shows:
@@ -57,4 +69,8 @@ screen On a terminal a peer draws a live screen, at most every 250 ms and never 
 #   connections), starting to download within a second;
 #   a swarm whose only seeder sends each piece about once completes, the peers trading the rest;
 #   Ctrl-C gives the terminal back after the screen, and on a pipe or a file nothing is drawn;
-#   peers on two machines find each other through the tracker and trade pieces.
+#   peers on two machines find each other through the tracker and trade pieces;
+#   a follower gets a share's files, then each file the owner adds, changes or removes, while a file
+#   its user edited stays as it is; a share stays available from its followers, through a tracker
+#   started again, while the owner is offline; a file the owner changes during a download is not
+#   served, nobody is banned, and the follower gets the new content without leftover pieces.

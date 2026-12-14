@@ -1,0 +1,264 @@
+# A share's link, the paths of its files, and its signed index.
+import manifest;
+import sign;
+import std.bytes;
+import std.json;
+import std.text;
+
+export const max_index_bytes = 16777216;
+
+# A file of a share, as a swarm file has it but with its path.
+export record Entry {
+    path: str;
+    size: int;
+    piece_size: int;
+    pieces: list[str];
+    id: str;
+}
+
+# A version of a share: its key, the owner's folder name, the tracker and the files.
+export record Index {
+    share: str;
+    version: int;
+    name: str;
+    tracker: str;
+    files: list[Entry];
+}
+
+# An index as the owner signed it: the exact text and the signature over it, in hex.
+export record Signed {
+    index: str;
+    sig: str;
+}
+
+export record Link {
+    key: str;
+    tracker: str;
+}
+
+# Why an index is not taken.
+export variant Refusal {
+    bad(str);
+    unsigned;
+    stale;
+}
+
+@spec("share/link")
+export fn link_text(key: str, tracker: str) -> str {
+    return "svorm:" + key + "@" + tracker;
+}
+
+@spec("share/link")
+export fn parse_link(link: str) -> result[Link] {
+    let at = text.find_from(link, "@", 0);
+    if not text.starts_with(link, "svorm:") or at != 70 or not is_key(slice(link, 6, 70)) {
+        return err("a link is svorm:KEY@TRACKER, KEY 64 lowercase hex digits");
+    }
+    let tracker = try manifest.check_tracker(slice(link, 71, len(link)));
+    return ok(new Link { key: slice(link, 6, 70), tracker: tracker });
+}
+
+export fn is_key(s: str) -> bool {
+    if len(s) != 64 {
+        return false;
+    }
+    for c in s {
+        if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+# Whether p is a path a share may hold: relative, parts of 1 to 255 bytes, no . or .., no control
+# characters or backslash, at most 1024 bytes, not inside .svorm.
+@spec("share/paths")
+export fn valid_path(p: str) -> bool {
+    if len(p) < 1 or len(p) > 1024 or text.has_control(p, false) or text.contains(p, "\\") {
+        return false;
+    }
+    let parts = split(p, "/");
+    if parts[0] == ".svorm" {
+        return false;
+    }
+    return all(parts, fn(x) => len(x) >= 1 and len(x) <= 255 and x != "." and x != "..");
+}
+
+# The piece size of a file in a share: the smallest from 16384 to 1048576 that gives at most 2048 pieces.
+@spec("share/index")
+export fn piece_size_for(size: int) -> int {
+    var p = 16384;
+    while p < 1048576 and manifest.piece_count(size, p) > 2048 {
+        set p = p * 2;
+    }
+    return p;
+}
+
+@spec("share/index")
+export fn signed(ix: Index, secret: bytes) -> Signed {
+    let source = json.encode(ix);
+    return new Signed {
+        index: source,
+        sig: bytes.to_hex(sign.sign(secret, bytes.from_text(source)))
+    };
+}
+
+# The index of s for the share with this key, when it is newer than version `have`.
+@spec("share/checked")
+export fn check(s: Signed, key: str, have: int) -> result[Index, Refusal] {
+    let public = value_or(bytes.from_hex(key), bytes.from_text(""));
+    let sig = value_or(bytes.from_hex(s.sig), bytes.from_text(""));
+    if len(s.index) > max_index_bytes or not sign.verify(public, bytes.from_text(s.index), sig) {
+        return err(Refusal.unsigned);
+    }
+    let ix = try map_err(read_index(s.index), fn(e) => Refusal.bad(e));
+    if ix.share != key {
+        return err(Refusal.bad("the index is for another share"));
+    }
+    if ix.version <= have {
+        return err(Refusal.stale);
+    }
+    return ok(ix);
+}
+
+fn read_index(source: str) -> result[Index] {
+    let doc = try map_err(json.parse_json(source), fn(e) => "the index is not JSON");
+    let ix: Index = try map_err(json.from_json(doc), fn(e) => "index: " + e);
+    let _ = try manifest.check_tracker(ix.tracker);
+    if ix.version < 1 {
+        return err("index: the version is not 1 or more");
+    }
+    let seen = new map[str, bool];
+    for e in ix.files {
+        if not valid_path(e.path) or has(seen, e.path) {
+            return err("index: a bad path or one twice: " + e.path);
+        }
+        set seen[e.path] = true;
+        if e.size == 0 {
+            if len(e.pieces) != 0 or e.id != manifest.swarm_id([]) {
+                return err(e.path + ": an empty file has no pieces");
+            }
+        } else {
+            try map_err(
+                manifest.check_pieces(e.size, e.piece_size, e.pieces, e.id),
+                fn(why) => e.path + ": " + why
+            );
+        }
+    }
+    return ok(ix);
+}
+
+# The swarm file of an entry, for the swarm that shares it.
+export fn manifest_of(e: Entry, tracker: str) -> manifest.Manifest {
+    return new manifest.Manifest {
+        name: e.path,
+        size: e.size,
+        piece_size: e.piece_size,
+        pieces: e.pieces,
+        tracker: tracker,
+        id: e.id
+    };
+}
+
+# The entry of a file of a share, from the piece hashes of its content.
+export fn entry_of(path: str, size: int, piece_size: int, hashes: list[bytes]) -> Entry {
+    let m = manifest.from_hashes("x", size, piece_size, hashes);
+    return new Entry { path: path, size: size, piece_size: piece_size, pieces: m.pieces, id: m.id };
+}
+
+fn sample_index(key: str, version: int, files: list[Entry]) -> Index {
+    return new Index {
+        share: key,
+        version: version,
+        name: "photos",
+        tracker: manifest.tracker_url,
+        files: files
+    };
+}
+
+fn sample_entry(path: str, content: str) -> Entry {
+    let m = manifest.build(path, bytes.from_text(content), 16384);
+    return new Entry { path: path, size: m.size, piece_size: 16384, pieces: m.pieces, id: m.id };
+}
+
+@spec("share/link", "share/paths")
+test "links and paths" {
+    let key = text.repeat("ab", 32);
+    let link = link_text(key, "http://10.0.0.1:18480");
+    expect_eq(link, "svorm:" + key + "@http://10.0.0.1:18480");
+    expect_eq(parse_link(link), ok(new Link { key: key, tracker: "http://10.0.0.1:18480" }));
+    for bad in [
+        "svorm:" + text.repeat("AB", 32) + "@http://10.0.0.1:18480",
+        "svorm:" + text.repeat("ab", 31) + "@http://10.0.0.1:18480",
+        "svorm:" + key + "@ftp://x",
+        "svorm:" + key,
+        "swarm:" + key + "@http://10.0.0.1:18480"
+    ] {
+        expect(parse_link(bad) != ok(new Link { key: key, tracker: "http://10.0.0.1:18480" }));
+    }
+    for good in ["a", "photos/2026/beach day.jpg", "ü/ö.txt", ".hidden", "a/.svorm"] {
+        expect(valid_path(good));
+    }
+    for bad in [
+        "",
+        "/etc/passwd",
+        "a//b",
+        "a/",
+        "../x",
+        "a/../b",
+        "./a",
+        ".svorm/key",
+        ".svorm",
+        "a\\b",
+        "a\nb",
+        text.repeat("x", 256),
+        text.repeat("a/", 600) + "a"
+    ] {
+        expect(not valid_path(bad));
+    }
+    expect_eq(piece_size_for(1), 16384);
+    expect_eq(piece_size_for(16384 * 2048), 16384);
+    expect_eq(piece_size_for(16384 * 2048 + 1), 32768);
+    expect_eq(piece_size_for(1048576 * 4096), 1048576);
+}
+
+@spec("share/checked", "share/index")
+test "an index is taken only signed by its share's key, newer, with good paths and files" {
+    let secret = bytes.from_hex(text.repeat("11", 32));
+    let s = value_or(secret, bytes.from_text(""));
+    let key = bytes.to_hex(sign.public_of(s));
+    let a = sample_entry("a.txt", "hello");
+    let b = sample_entry("dir/b.txt", "world");
+    let ix = sample_index(key, 3, [a, b]);
+    let good = signed(ix, s);
+    expect_eq(check(good, key, 2), ok(ix));
+    expect_eq(check(good, key, 3), err(Refusal.stale));
+    let other = bytes.to_hex(sign.public_of(value_or(
+        bytes.from_hex(text.repeat("22", 32)),
+        bytes.from_text(
+            ""
+        )
+    )));
+    expect_eq(check(good, other, 0), err(Refusal.unsigned));
+    let changed = new Signed { index: text.replace(good.index, "photos", "photoz"), sig: good.sig };
+    expect_eq(check(changed, key, 0), err(Refusal.unsigned));
+    expect_eq(check(new Signed { index: good.index, sig: "zz" }, key, 0), err(Refusal.unsigned));
+    expect(check(signed(sample_index(other, 4, [a]), s), key, 0) != ok(ix));
+    let twice = sample_index(key, 4, [a, a]);
+    expect(check(signed(twice, s), key, 0) != ok(twice));
+    let escape = sample_index(key, 4, [sample_entry("../a", "x")]);
+    expect(check(signed(escape, s), key, 0) != ok(escape));
+    let lying = clone(b);
+    set lying.size = 20000;
+    let wrong = sample_index(key, 4, [lying]);
+    expect(check(signed(wrong, s), key, 0) != ok(wrong));
+    let zero = sample_index(key, 0, []);
+    expect(check(signed(zero, s), key, -1) != ok(zero));
+    let e = entry_of("c.txt", 5, 16384, manifest.raw_hashes(manifest.build(
+        "c.txt",
+        bytes.from_text("hello"),
+        16384
+    )));
+    expect_eq(e.id, a.id);
+    expect_eq(manifest_of(e, manifest.tracker_url).name, "c.txt");
+}

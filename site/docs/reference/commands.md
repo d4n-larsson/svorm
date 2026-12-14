@@ -9,7 +9,9 @@ disk.
 |---|---|
 | `svorm make NAME [PIECE_SIZE]` | hashes `data/NAME`, writes `data/NAME.swarm` and prints the swarm id |
 | `svorm tracker` | runs the tracker on port 18480 of every network interface |
-| `svorm peer [NAME...]` | shares each `data/NAME` using `data/NAME.swarm`, or every `data/*.swarm` when no NAME is given |
+| `svorm peer [NAME...]` | shares each `data/NAME` using `data/NAME.swarm`, or the share `data/NAME/`; every swarm file and share in `data/` when no NAME is given |
+| `svorm share NAME` | makes `data/NAME/` a share owned here and prints its link |
+| `svorm follow LINK NAME` | makes `data/NAME/` follow the share of LINK |
 
 - A **NAME** is 1 to 64 of `A-Z a-z 0-9 . _ -`, not starting with `.`.
 - A **PIECE_SIZE** is a power of two from 16384 to 1048576 bytes; the default is 262144.
@@ -17,12 +19,14 @@ disk.
 - `tracker` and `peer` run until Ctrl-C or SIGTERM. A peer then tells its trackers it leaves and stops
   within a few seconds.
 - On a terminal `peer` draws a live screen; to a file or a pipe it prints nothing.
+- `share` and `follow` only set a folder up and exit; `peer` runs the share. A LINK is
+  `svorm:KEY@TRACKER`. See [Shared folders](../guide/shares.md).
 
 ## Settings
 
 | Variable | Used by | Meaning | Default |
 |---|---|---|---|
-| `SWARM_TRACKER` | `make` | the tracker URL written in the swarm file: `http(s)://HOST[:PORT][/PATH]` | `http://127.0.0.1:18480` |
+| `SWARM_TRACKER` | `make`, `share` | the tracker URL written in the swarm file: `http(s)://HOST[:PORT][/PATH]` | `http://127.0.0.1:18480` |
 | `SWARM_PORT` | `peer` | the port to listen on, 1 to 65535, for port forwarding | a free port |
 | `SWARM_REQUEST_TIMEOUT_MS` | `peer` | how long a request may wait with no block coming before the connection closes | `10000` |
 | `SWARM_ANNOUNCE_MS` | `tracker` | how often peers announce; a peer silent for 3 intervals is forgotten | `30000` |
@@ -43,7 +47,7 @@ error: cannot read data/nope.iso: no such file
 $ svorm make debian.iso 1000
 error: bad piece size: 1000 (a power of two from 16384 to 1048576)
 $ svorm peer
-error: no swarm files in data/
+error: nothing to share in data/: no swarm file and no share
 $ svorm peer x x
 error: x is named twice
 $ svorm peer
@@ -52,8 +56,10 @@ $ SWARM_PORT=6881 svorm peer
 error: cannot listen on port 6881: the port is already in use
 $ SWARM_PORT=0 svorm peer
 error: SWARM_PORT: must be a port from 1 to 65535
+$ svorm follow svorm:abc photos
+error: a link is svorm:KEY@TRACKER, KEY 64 lowercase hex digits
 $ svorm frob
-usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...]
+usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm share NAME | svorm follow LINK NAME
 ```
 
 A swarm file that does not check out is refused at start, with the reason: not JSON, made for another

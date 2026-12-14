@@ -1,10 +1,20 @@
 # vo effects record: update with `vo effects --update`
+announce.vo:int_member pure
+announce.vo:is_hex_id pure
+announce.vo:read pure
+announce.vo:unfit pure
 choke.vo:contains pure
+choke.vo:getter pure
 choke.vo:insert pure
 choke.vo:interested pure
+choke.vo:kinds pure
 choke.vo:rechoke pure
+choke.vo:sample pure
 choke.vo:score pure
+choke.vo:test "every 10 seconds the 3 that sent the most and one at random, kept 30 seconds" pure
+choke.vo:test "free places go at once to peers that want something, 4 at most" pure
 choke.vo:tick pure
+choke.vo:unchoked pure
 core.vo:address pure
 core.vo:at pure
 core.vo:ban pure
@@ -30,22 +40,62 @@ detail.vo:plural pure
 detail.vo:render pure
 detail.vo:row pure
 detail.vo:tracker_spans pure
+folder.vo:create_follower uses file.read("data/"), file.write("data/"), file.delete("data/")
+folder.vo:create_owner uses file.read("data/"), file.write("data/"), file.delete("data/"), entropy
+folder.vo:dir pure
+folder.vo:empty_index pure
+folder.vo:fetch uses net, serve
+folder.vo:is_owner pure
+folder.vo:is_share uses file.read
+folder.vo:keep_up uses net, serve
+folder.vo:kept_dir pure
+folder.vo:note_of pure
+folder.vo:open uses file.read
+folder.vo:parts_for pure
+folder.vo:publish uses net, serve
+folder.vo:read_kept uses file.read
+folder.vo:remote_version uses net, serve
+folder.vo:save uses file.read("data/"), file.write("data/"), file.delete("data/")
+folder.vo:share_url pure
+folder.vo:swarm_for uses file.read("data/"), file.write("data/"), file.delete("data/")
+folder.vo:target pure
+folder.vo:test "a share's line says whose it is and its version, its conflicts or its problem" pure
+folder.vo:unchanged uses file.read
+folder.vo:wanted pure
+follower.vo:adopt uses file.read
+follower.vo:apply uses file.read("data/"), file.write("data/"), file.delete("data/")
+follower.vo:changes pure
+follower.vo:completed uses file.read("data/"), file.write("data/"), file.delete("data/")
+follower.vo:entry pure
+follower.vo:facts uses file.read
+follower.vo:is_content uses file.read
+follower.vo:match_size pure
+follower.vo:may_replace uses file.read
+follower.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
+follower.vo:put_empty uses file.read("data/"), file.write("data/"), file.delete("data/")
+follower.vo:swarm_id_of pure
+follower.vo:test "a follower deletes or replaces only its own unchanged files, and leaves the rest as conflicts" pure
+link.vo:next_frame uses net, serve
+link.vo:wait_or_close pure
 main.vo:checked_name pure
 main.vo:checked_piece_size pure
 main.vo:distinct pure
 main.vo:file_size uses file.read
-main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve
+main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
 main.vo:make uses console, file.read, file.write
+main.vo:pick pure
 main.vo:piece_size_arg pure
 main.vo:port_setting pure
+main.vo:run_follow uses console, file.read("data/"), file.write("data/"), file.delete("data/")
 main.vo:run_make uses console, file.read, file.write, env("SWARM_TRACKER")
 main.vo:run_peer uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS"), serve
+main.vo:run_share uses console, file.read("data/"), file.write("data/"), file.delete("data/"), env("SWARM_TRACKER"), entropy
 main.vo:run_tracker uses clock, random, env("SWARM_ANNOUNCE_MS"), serve("0.0.0.0:18480")
 main.vo:setting pure
-main.vo:swarm_names pure
 main.vo:test "commands, settings and piece sizes" pure
 main.vo:usage_ok pure
 manifest.vo:build pure
+manifest.vo:check_pieces pure
 manifest.vo:check_tracker pure
 manifest.vo:concat_all pure
 manifest.vo:encode pure
@@ -69,24 +119,42 @@ meter.vo:measure pure
 meter.vo:new_meter pure
 meter.vo:sent pure
 meter.vo:test "speeds: every second, or at once while nothing moved" pure
+owner.vo:entries_of uses file.read
+owner.vo:entry pure
+owner.vo:keep_up uses net, serve
+owner.vo:look uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
+owner.vo:map_ok_void pure
+owner.vo:only pure
+owner.vo:plan pure
+owner.vo:problem_of pure
+owner.vo:sign_next pure
+owner.vo:size_of pure
+owner.vo:test "a file is hashed when it is new or changed and has settled; one known unchanged keeps its entry" pure
+owner.vo:walk uses file.read
 paint.vo:paint pure
 paint.vo:plain pure
 paint.vo:test "spans are cut at the width, wide characters whole" pure
 peer.vo:accept_one uses net, clock, serve
 peer.vo:act uses net, serve
+peer.vo:add_swarm pure
+peer.vo:all_swarms pure
 peer.vo:close_link pure
 peer.vo:dial uses net, clock, serve
+peer.vo:drop_swarm uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
+peer.vo:finish uses file.read("data/"), file.write("data/"), file.delete("data/")
 peer.vo:identify uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
-peer.vo:next_frame uses net, serve
+peer.vo:items pure
+peer.vo:next_dial pure
 peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
 peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
+peer.vo:reconcile uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
 peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
 peer.vo:sample_swarm pure
 peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
 peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
 peer.vo:swarm_of pure
 peer.vo:test "a connection to us belongs to the swarm its HELLO names" pure
-peer.vo:wait_or_close pure
+peer.vo:test "one listed peer is dialed each step, when it is unknown and there is room" pure
 rarest.vo:holders pure
 rarest.vo:pick pure
 rarest.vo:prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" pure
@@ -103,16 +171,49 @@ requests.vo:test "in the endgame the missing blocks are asked of every link; a l
 requests.vo:tick pure
 screen.vo:draw uses console
 screen.vo:due pure
+screen.vo:file_item pure
 screen.vo:frame pure
 screen.vo:new_display pure
 screen.vo:overview pure
 screen.vo:sample_core pure
+screen.vo:share_item pure
 screen.vo:start uses console
 screen.vo:stop uses console
+screen.vo:sum_of pure
 screen.vo:test "one screen, exactly" pure
 screen.vo:test "several files: totals, then a line each" pure
 screen.vo:test "the screen fills the terminal, never wider, and shows progress, speeds and peers" pure
 screen.vo:tracker_cell pure
+share.vo:check pure
+share.vo:entry_of pure
+share.vo:is_key pure
+share.vo:link_text pure
+share.vo:manifest_of pure
+share.vo:parse_link pure
+share.vo:piece_size_for pure
+share.vo:read_index pure
+share.vo:sample_entry pure
+share.vo:sample_index pure
+share.vo:signed pure
+share.vo:test "an index is taken only signed by its share's key, newer, with good paths and files" pure
+share.vo:test "links and paths" pure
+share.vo:valid_path pure
+shares.vo:finish uses file.read("data/"), file.write("data/"), file.delete("data/")
+shares.vo:look uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
+shelf.vo:get pure
+shelf.vo:key_of pure
+shelf.vo:new_shelf pure
+shelf.vo:put pure
+shelf.vo:refused pure
+shelf.vo:sample pure
+shelf.vo:test "the shelf keeps the newest signed index of each share and refuses the rest" pure
+shelf.vo:version pure
+shelf.vo:version_of pure
+sign.vo:keypair uses entropy
+sign.vo:public_of pure
+sign.vo:sign pure
+sign.vo:test "a signature verifies with its key and message only" pure
+sign.vo:verify pure
 state.vo:asked_index pure
 state.vo:block_len pure
 state.vo:blocks_in pure
@@ -127,6 +228,7 @@ store.vo:assembly_path pure
 store.vo:file_path pure
 store.vo:lacking pure
 store.vo:left pure
+store.vo:parent pure
 store.vo:part_path pure
 store.vo:parts_dir pure
 store.vo:test "the bytes left count the short last piece; pieces live beside the file" pure
@@ -134,17 +236,18 @@ swarm.vo:announce uses net, serve
 swarm.vo:announce_body pure
 swarm.vo:assemble uses file.read("data/"), file.write("data/"), file.delete("data/")
 swarm.vo:block_frame uses file.read
+swarm.vo:hash_file uses file.read
 swarm.vo:leave uses net, serve
 swarm.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
 swarm.vo:offer_from uses file.read
 swarm.vo:open uses file.read("data/"), file.write("data/"), file.delete("data/")
 swarm.vo:open_sample pure
+swarm.vo:open_whole pure
 swarm.vo:parse_listing pure
 swarm.vo:post_announce uses net, serve
 swarm.vo:read_piece uses file.read
 swarm.vo:save uses file.read("data/"), file.write("data/"), file.delete("data/")
 tracker.vo:admit pure
-tracker.vo:announce uses clock, random
 tracker.vo:answer pure
 tracker.vo:app pure
 tracker.vo:body_of pure
@@ -152,21 +255,19 @@ tracker.vo:call uses clock, random
 tracker.vo:client_ip pure
 tracker.vo:entry pure
 tracker.vo:forget pure
-tracker.vo:int_member pure
 tracker.vo:ip_of pure
-tracker.vo:is_hex_id pure
 tracker.vo:js pure
 tracker.vo:listing pure
 tracker.vo:live pure
 tracker.vo:new_tracker pure
+tracker.vo:on_announce uses clock, random
 tracker.vo:others pure
 tracker.vo:peers_of pure
-tracker.vo:read_announce pure
+tracker.vo:put_share pure
 tracker.vo:swarm uses clock
 tracker.vo:test "peers are told apart by IP and port, at most 50 are listed, and the tracker has limits" pure
 tracker.vo:test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock, random
 tracker.vo:test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock, random
-tracker.vo:unfit pure
 units.vo:duration pure
 units.vo:human pure
 units.vo:percent pure

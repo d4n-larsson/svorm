@@ -1,0 +1,283 @@
+# A follower's side of a share: it takes the owner's newer versions and keeps the folder in step, never
+# touching a file it did not put there itself.
+import folder;
+import manifest;
+import share;
+import std.bytes;
+import std.fs;
+import store;
+import swarm;
+
+const poll_ms = 10000;
+
+# How often a follower with no version yet asks.
+const first_poll_ms = 2000;
+
+# Asks the tracker for a newer version and takes it; puts ours there when the tracker's is older.
+@spec("share/follower", "share/tracker")
+export fn poll(f: folder.Folder, now: int) -> result[void] uses swarm.Disk, swarm.Net {
+    set f.next_look = now + poll_ms;
+    if f.index.version == 0 {
+        set f.next_look = now + first_poll_ms;
+    }
+    match folder.keep_up(f) {
+        case ok(v) {
+            if v <= f.index.version {
+                set f.problem = "";
+                return ok();
+            }
+        }
+        case err(e) {
+            set f.problem = e;
+            return ok();
+        }
+    }
+    match folder.fetch(f) {
+        case ok(s) {
+            match share.check(s, f.key, f.index.version) {
+                case ok(ix) {
+                    set f.problem = "";
+                    return apply(f, s, ix);
+                }
+                case err(_) {
+                    set f.problem = "the tracker's index does not check out";
+                }
+            }
+        }
+        case err(e) {
+            set f.problem = e;
+        }
+    }
+    return ok();
+}
+
+# What is at a path of the share now: a file of this size (-1: nothing, or not a file) and whether it is
+# the one svorm put there, unchanged since.
+export record There {
+    size: int;
+    exists: bool;
+    mine: bool;
+}
+
+# What taking a newer index takes: files to delete, paths svorm no longer knows, empty files to make,
+# files in the way that may have the right content (to check), and conflicts.
+export record Changes {
+    delete: list[str];
+    forget: list[str];
+    empty: list[share.Entry];
+    check: list[share.Entry];
+    conflicts: list[str];
+}
+
+# A file svorm put there and that is unchanged goes when the index no longer has it; one it no longer
+# knows, or that changed, is no longer its own. A file in the way is checked when it has the right size,
+# else left alone as a conflict. Empty files are made at once.
+@spec("share/follower")
+export fn changes(
+    ix: share.Index,
+    files: map[str, folder.Local],
+    there: map[str, There]
+) -> Changes {
+    let out = new Changes { delete: [], forget: [], empty: [], check: [], conflicts: [] };
+    let wanted = new map[str, bool];
+    for e in ix.files {
+        set wanted[e.path] = true;
+    }
+    for p in keys(files) {
+        let mine = has(there, p) and there[p].mine;
+        if not has(wanted, p) and mine {
+            push(out.delete, p);
+        }
+        if not has(wanted, p) or not mine {
+            push(out.forget, p);
+        }
+    }
+    for e in ix.files {
+        let t = there[e.path];
+        if not t.exists {
+            if e.size == 0 {
+                push(out.empty, e);
+            }
+        } else if not t.mine {
+            if t.size == e.size {
+                push(out.check, e);
+            } else {
+                push(out.conflicts, e.path);
+            }
+        }
+    }
+    return out;
+}
+
+# Takes a newer index, as `changes` says; a file in the way with the right content becomes svorm's own.
+@spec("share/follower")
+export fn apply(f: folder.Folder, s: share.Signed, ix: share.Index) -> result[void]
+    uses swarm.Disk {
+    let c = changes(ix, f.files, facts(f, ix));
+    for p in c.delete {
+        try fs.delete(folder.target(f, p));
+    }
+    for p in c.forget {
+        remove(f.files, p);
+    }
+    for e in c.empty {
+        try put_empty(f, e);
+    }
+    let conflicts = c.conflicts;
+    for p in adopt(f, c.check) {
+        push(conflicts, p);
+    }
+    set f.conflicts = conflicts;
+    set f.signed = s;
+    set f.index = ix;
+    return folder.save(f);
+}
+
+# What is at each path svorm knows or the index names.
+fn facts(f: folder.Folder, ix: share.Index) -> map[str, There] uses file.read {
+    let paths = keys(f.files);
+    for e in ix.files {
+        push(paths, e.path);
+    }
+    let there = new map[str, There];
+    for p in paths {
+        let size = match_size(value_or(fs.info(folder.target(f, p)), fs.Info.missing));
+        set there[p] = new There { size: size, exists: size >= 0, mine: folder.unchanged(f, p) };
+    }
+    return there;
+}
+
+# Takes the files in the way that have the right content as svorm's own; the paths of the others.
+fn adopt(f: folder.Folder, check: list[share.Entry]) -> list[str] uses file.read {
+    let left = new list[str];
+    for e in check {
+        let t = folder.target(f, e.path);
+        if is_content(t, e) {
+            set f.files[e.path] = new folder.Local {
+                size: e.size,
+                modified: value_or(fs.modified(t), 0),
+                id: e.id
+            };
+        } else {
+            push(left, e.path);
+        }
+    }
+    return left;
+}
+
+fn match_size(i: fs.Info) -> int {
+    match i {
+        case file(n) {
+            return n;
+        }
+        case missing, directory, other {
+            return -1;
+        }
+    }
+}
+
+fn is_content(path: str, e: share.Entry) -> bool uses file.read {
+    if e.size == 0 {
+        return true;
+    }
+    let hashes = value_or(swarm.hash_file(path, e.size, e.piece_size), []);
+    return share.entry_of(e.path, e.size, e.piece_size, hashes).id == e.id;
+}
+
+fn put_empty(f: folder.Folder, e: share.Entry) -> result[void] uses swarm.Disk {
+    let t = folder.target(f, e.path);
+    try fs.make_dir(store.parent(t));
+    try fs.write_bytes(t, bytes.from_text(""));
+    set f.files[e.path] = new folder.Local {
+        size: 0,
+        modified: value_or(fs.modified(t), 0),
+        id: e.id
+    };
+    return ok();
+}
+
+# Whether the swarm of entry e may put its file in place: nothing is there, or the file svorm put there,
+# unchanged.
+@spec("share/follower")
+export fn may_replace(f: folder.Folder, path: str) -> bool uses file.read {
+    let t = folder.target(f, path);
+    return value_or(fs.info(t), fs.Info.missing) == fs.Info.missing or folder.unchanged(f, path);
+}
+
+# A swarm of the share put its file in place: svorm knows it now, and the other paths with the same content
+# get a copy.
+@spec("share/follower")
+export fn completed(f: folder.Folder, sw: swarm.Swarm) -> result[void] uses swarm.Disk {
+    let at = value_or(fs.modified(sw.file), 0);
+    for e in f.index.files {
+        let t = folder.target(f, e.path);
+        if e.id == swarm_id_of(sw) {
+            if t == sw.file {
+                set f.files[e.path] = new folder.Local { size: e.size, modified: at, id: e.id };
+            } else if not any(f.conflicts, fn(c) => c == e.path) and may_replace(f, e.path) and not folder.unchanged(f, e.path) {
+                try fs.make_dir(store.parent(t));
+                try fs.copy(sw.file, t);
+                set f.files[e.path] = new folder.Local {
+                    size: e.size,
+                    modified: value_or(fs.modified(t), 0),
+                    id: e.id
+                };
+            }
+        }
+    }
+    return folder.save(f);
+}
+
+fn swarm_id_of(sw: swarm.Swarm) -> str {
+    return bytes.to_hex(sw.c.id);
+}
+
+fn entry(path: str, content: str) -> share.Entry {
+    let m = manifest.build(path, bytes.from_text(content), 16384);
+    return new share.Entry {
+        path: path,
+        size: m.size,
+        piece_size: 16384,
+        pieces: m.pieces,
+        id: m.id
+    };
+}
+
+@spec("share/follower")
+test "a follower deletes or replaces only its own unchanged files, and leaves the rest as conflicts" {
+    let kept = entry("kept.txt", "same");
+    let changed = entry("changed.txt", "new content");
+    let fresh = entry("new.txt", "fresh");
+    let empty = new share.Entry {
+        path: "empty.txt",
+        size: 0,
+        piece_size: 16384,
+        pieces: [],
+        id: manifest.swarm_id([])
+    };
+    let theirs = entry("theirs.txt", "owner's");
+    let lucky = entry("lucky.txt", "12345");
+    let ix = folder.empty_index("k", "photos", manifest.tracker_url);
+    set ix.files = [kept, changed, fresh, empty, theirs, lucky];
+    let files = new map[str, folder.Local];
+    for p in ["kept.txt", "changed.txt", "gone.txt", "edited-gone.txt"] {
+        set files[p] = new folder.Local { size: 4, modified: 1, id: "x" };
+    }
+    let there = new map[str, There];
+    set there["kept.txt"] = new There { size: 4, exists: true, mine: true };
+    set there["changed.txt"] = new There { size: 4, exists: true, mine: true };
+    set there["gone.txt"] = new There { size: 4, exists: true, mine: true };
+    set there["edited-gone.txt"] = new There { size: 9, exists: true, mine: false };
+    set there["new.txt"] = new There { size: -1, exists: false, mine: false };
+    set there["empty.txt"] = new There { size: -1, exists: false, mine: false };
+    set there["theirs.txt"] = new There { size: 3, exists: true, mine: false };
+    set there["lucky.txt"] = new There { size: 5, exists: true, mine: false };
+    let c = changes(ix, files, there);
+    expect_eq(c.delete, ["gone.txt"]);
+    let forgotten = c.forget;
+    sort(forgotten);
+    expect_eq(forgotten, ["edited-gone.txt", "gone.txt"]);
+    expect_eq(c.empty, [empty]);
+    expect_eq(c.check, [lucky]);
+    expect_eq(c.conflicts, ["theirs.txt"]);
+}

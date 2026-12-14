@@ -90,6 +90,9 @@ downloading.
   dropped. At the end, the last blocks are asked of every peer that has them.
 - **Tit-for-tat.** Each peer uploads to the 4 peers that send it the most, one of them chosen at
   random, so newcomers get a start.
+- **Shared folders.** `svorm share photos` turns a folder into a share; whoever follows its link gets
+  every file and every change, signed by the owner. A follower never overwrites a file it did not
+  put there itself.
 - **Safe on disk.** A piece is written before it is announced, so a peer killed and started again
   keeps every piece it had. The file appears in `data/` only when it is whole.
 - **Specified.** What svorm must do, wire protocol included, is

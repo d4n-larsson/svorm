@@ -1,0 +1,155 @@
+# The tracker's shelf of shares: the latest signed index of each, taken only when it checks out.
+import manifest;
+import share;
+import sign;
+import std.bytes;
+import std.http;
+import std.json;
+import std.text;
+import std.web;
+
+export const max_shares = 10000;
+export const max_bytes = 268435456;
+
+export record Kept {
+    signed: share.Signed;
+    version: int;
+}
+
+export record Shelf {
+    shares: map[str, Kept];
+    held: int;
+}
+
+record VersionReply {
+    version: int;
+}
+
+export fn new_shelf() -> Shelf {
+    return new Shelf { shares: new map[str, Kept], held: 0 };
+}
+
+fn version_of(s: Shelf, key: str) -> int {
+    if has(s.shares, key) {
+        return s.shares[key].version;
+    }
+    return 0;
+}
+
+# PUT /shares/KEY: keeps a signed index that checks out and is newer than the one kept.
+@spec("share/tracker")
+export fn put(s: Shelf, key: str, body: str) -> http.Response {
+    if not share.is_key(key) {
+        return web.problem_reply(400, "not a share key");
+    }
+    let doc = value_or(json.parse_json(body), json.Json.null);
+    let parsed: result[share.Signed] = json.from_json(doc);
+    match parsed {
+        case ok(signed) {
+            match share.check(signed, key, version_of(s, key)) {
+                case ok(ix) {
+                    let size = len(signed.index) + len(signed.sig);
+                    var old = 0;
+                    if has(s.shares, key) {
+                        set old = len(s.shares[key].signed.index) + len(s.shares[key].signed.sig);
+                    } else if len(s.shares) >= max_shares {
+                        return web.problem_reply(503, "the tracker holds too many shares");
+                    }
+                    if s.held - old + size > max_bytes {
+                        return web.problem_reply(503, "the tracker holds too many shares");
+                    }
+                    set s.shares[key] = new Kept { signed: signed, version: ix.version };
+                    set s.held = s.held - old + size;
+                    return web.json_reply(200, new VersionReply { version: ix.version });
+                }
+                case err(why) {
+                    return refused(why);
+                }
+            }
+        }
+        case err(_) {
+            return web.problem_reply(400, "not a signed index");
+        }
+    }
+}
+
+fn refused(why: share.Refusal) -> http.Response {
+    match why {
+        case unsigned {
+            return web.problem_reply(403, "the signature does not verify with the share's key");
+        }
+        case stale {
+            return web.problem_reply(409, "not newer than the index the tracker has");
+        }
+        case bad(reason) {
+            return web.problem_reply(400, reason);
+        }
+    }
+}
+
+# GET /shares/KEY: the latest signed index, 404 when there is none.
+@spec("share/tracker")
+export fn get(s: Shelf, key: str) -> http.Response {
+    if not has(s.shares, key) {
+        return web.problem_reply(404, "no such share");
+    }
+    return web.json_reply(200, s.shares[key].signed);
+}
+
+# GET /shares/KEY/version: the latest version, 0 when there is none.
+@spec("share/tracker")
+export fn version(s: Shelf, key: str) -> http.Response {
+    return web.json_reply(200, new VersionReply { version: version_of(s, key) });
+}
+
+fn sample(n: int, secret_hex: str, content: str) -> share.Signed {
+    let secret = value_or(bytes.from_hex(secret_hex), bytes.from_text(""));
+    let m = manifest.build("a.txt", bytes.from_text(content), 16384);
+    let e = new share.Entry {
+        path: "a.txt",
+        size: m.size,
+        piece_size: 16384,
+        pieces: m.pieces,
+        id: m.id
+    };
+    let ix = new share.Index {
+        share: bytes.to_hex(sign.public_of(secret)),
+        version: n,
+        name: "photos",
+        tracker: manifest.tracker_url,
+        files: [e]
+    };
+    return share.signed(ix, secret);
+}
+
+fn key_of(secret_hex: str) -> str {
+    return bytes.to_hex(sign.public_of(value_or(bytes.from_hex(secret_hex), bytes.from_text(""))));
+}
+
+@spec("share/checked", "share/tracker")
+test "the shelf keeps the newest signed index of each share and refuses the rest" {
+    let s = new_shelf();
+    let owner = text.repeat("11", 32);
+    let key = key_of(owner);
+    expect_eq(version(s, key).body, "{\"version\":0}");
+    expect_eq(get(s, key).status, 404);
+    let v2 = sample(2, owner, "two");
+    expect_eq(put(s, key, json.encode(v2)).status, 200);
+    expect_eq(version(s, key).body, "{\"version\":2}");
+    expect_eq(get(s, key).body, json.encode(v2));
+    expect_eq(put(s, key, json.encode(v2)).status, 409);
+    expect_eq(put(s, key, json.encode(sample(1, owner, "one"))).status, 409);
+    let forged = sample(3, text.repeat("22", 32), "evil");
+    expect_eq(put(s, key, json.encode(forged)).status, 403);
+    expect_eq(put(s, key, "{").status, 400);
+    expect_eq(put(s, "abc", json.encode(v2)).status, 400);
+    let v3 = sample(3, owner, "three");
+    expect_eq(put(s, key, json.encode(v3)).status, 200);
+    expect_eq(s.held, len(v3.index) + len(v3.sig));
+    let other = text.repeat("33", 32);
+    set s.held = max_bytes - 10;
+    expect_eq(put(s, key_of(other), json.encode(sample(1, other, "x"))).status, 503);
+    set s.held = len(v3.index) + len(v3.sig);
+    expect_eq(put(s, key_of(other), json.encode(sample(1, other, "x"))).status, 200);
+    expect_eq(len(s.shares), 2);
+}

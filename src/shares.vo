@@ -1,0 +1,48 @@
+# What a peer process does for its shares between the protocol's steps: look or ask for a newer version,
+# and put a downloaded file in place.
+import folder;
+import follower;
+import owner;
+import swarm;
+
+# The owner looks through its folder, a follower asks for a newer version; a problem is shown, not fatal.
+export fn look(f: folder.Folder) uses clock, swarm.Disk, swarm.Net {
+    var done: result[void] = ok();
+    if folder.is_owner(f) {
+        set done = owner.look(f, now_ms());
+    } else {
+        set done = follower.poll(f, now_ms());
+    }
+    match done {
+        case ok() {
+        }
+        case err(e) {
+            set f.problem = e;
+        }
+    }
+}
+
+# A swarm of share f has every piece: its file is put in place only where nothing is or svorm's own
+# unchanged file is, and the share then knows it; otherwise it is a conflict. A problem is shown, not fatal.
+@spec("share/follower")
+export fn finish(f: folder.Folder, s: swarm.Swarm) uses swarm.Disk {
+    if folder.is_owner(f) or not follower.may_replace(f, s.name) {
+        set s.assembled = true;
+        push(f.conflicts, s.name);
+        return;
+    }
+    match swarm.assemble(s) {
+        case ok() {
+            match follower.completed(f, s) {
+                case ok() {
+                }
+                case err(e) {
+                    set f.problem = e;
+                }
+            }
+        }
+        case err(e) {
+            set f.problem = s.name + ": " + e;
+        }
+    }
+}

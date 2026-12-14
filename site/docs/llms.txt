@@ -13,6 +13,7 @@ complete.
 - [Commands and settings](https://d4n-larsson.github.io/svorm/reference/commands/): commands, environment variables, exit statuses, errors
 - [The protocol](https://d4n-larsson.github.io/svorm/reference/protocol/): the swarm file, the tracker's HTTP API and the wire format
 - [How it works](https://d4n-larsson.github.io/svorm/guide/how-it-works/): swarms, the tracker, blocks, choking, checking and storage
+- [Shared folders](https://d4n-larsson.github.io/svorm/guide/shares/): owning and following a share, conflicts, what is kept on disk
 
 ## Optional
 

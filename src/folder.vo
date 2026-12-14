@@ -1,0 +1,314 @@
+# A share in a peer process: its folder data/NAME/, what svorm keeps about it in data/NAME/.svorm/, and
+# its index on the tracker. owner.vo and follower.vo keep the index and the files in step.
+import share;
+import sign;
+import std.bytes;
+import std.fs;
+import std.http;
+import std.json;
+import swarm;
+
+# A file svorm hashed (the owner) or put in place (a follower): its size and time then, and its swarm id.
+export record Local {
+    size: int;
+    modified: int;
+    id: str;
+}
+
+record Kept {
+    key: str;
+    tracker: str;
+}
+
+record VersionReply {
+    version: int;
+}
+
+export record Folder {
+    name: str;
+    key: str;
+    tracker: str;
+    # The owner's secret; empty for a follower.
+    secret: bytes;
+    signed: share.Signed;
+    index: share.Index;
+    files: map[str, Local];
+    # Swarm id -> the peer's key for the swarm that shares it.
+    swarms: map[str, int];
+    next_look: int;
+    # The paths of the index a follower leaves alone, as something else is there.
+    conflicts: list[str];
+    # The last problem, "" for none.
+    problem: str;
+}
+
+export fn dir(name: str) -> str {
+    return "data/" + name + "/";
+}
+
+fn kept_dir(name: str) -> str {
+    return dir(name) + ".svorm/";
+}
+
+export fn empty_index(key: str, name: str, tracker: str) -> share.Index {
+    return new share.Index { share: key, version: 0, name: name, tracker: tracker, files: [] };
+}
+
+export fn is_owner(f: Folder) -> bool {
+    return len(f.secret) > 0;
+}
+
+# Whether data/NAME/ is a share, owned or followed.
+export fn is_share(name: str) -> bool uses file.read {
+    return value_or(fs.info(kept_dir(name) + "share.json"), fs.Info.missing) != fs.Info.missing;
+}
+
+# Makes data/NAME/ a share owned here, keeping its key pair if it has one; its link.
+@spec("share")
+export fn create_owner(name: str, tracker: str) -> result[str] uses entropy, swarm.Disk {
+    let secret_path = kept_dir(name) + "secret";
+    if try fs.info(secret_path) == fs.Info.missing {
+        if is_share(name) {
+            return err("data/" + name + " follows a share already");
+        }
+        let k = sign.keypair();
+        try fs.make_dir(kept_dir(name));
+        try fs.write_atomic(secret_path, bytes.from_text(bytes.to_hex(k.secret)));
+        try fs.set_mode(secret_path, "600");
+        let kept = new Kept { key: bytes.to_hex(k.public), tracker: tracker };
+        try fs.write_atomic(kept_dir(name) + "share.json", bytes.from_text(json.encode(kept)));
+    }
+    let kept = try read_kept(name);
+    return ok(share.link_text(kept.key, kept.tracker));
+}
+
+# Makes data/NAME/ follow the share of a link.
+@spec("share")
+export fn create_follower(name: str, link: str) -> result[void] uses swarm.Disk {
+    let l = try share.parse_link(link);
+    if is_share(name) {
+        if (try read_kept(name)).key != l.key {
+            return err("data/" + name + " is another share already");
+        }
+        if try fs.info(kept_dir(name) + "secret") != fs.Info.missing {
+            return err("data/" + name + " is owned here: it cannot follow its own share");
+        }
+        return ok();
+    }
+    try fs.make_dir(kept_dir(name));
+    let kept = new Kept { key: l.key, tracker: l.tracker };
+    return fs.write_atomic(kept_dir(name) + "share.json", bytes.from_text(json.encode(kept)));
+}
+
+fn read_kept(name: str) -> result[Kept] uses file.read {
+    let source = try read_file(kept_dir(name) + "share.json");
+    return map_err(
+        json.from_json(try json.parse_json(source)),
+        fn(e) => "data/" + name + "/.svorm/share.json: " + e
+    );
+}
+
+# The share in data/NAME/ as svorm left it: its key, its secret when owned here, its index and files.
+export fn open(name: str) -> result[Folder] uses file.read {
+    let kept = try read_kept(name);
+    var secret = bytes.from_text("");
+    if try fs.info(kept_dir(name) + "secret") != fs.Info.missing {
+        let hex = try read_file(kept_dir(name) + "secret");
+        set secret = try map_err(
+            bytes.from_hex(trim(hex)),
+            fn(e) => "data/" + name + "/.svorm/secret is not hex"
+        );
+        if bytes.to_hex(sign.public_of(secret)) != kept.key {
+            return err("data/" + name + "/.svorm/secret is not the share's");
+        }
+    }
+    let f = new Folder {
+        name: name,
+        key: kept.key,
+        tracker: kept.tracker,
+        secret: secret,
+        signed: new share.Signed { index: "", sig: "" },
+        index: empty_index(kept.key, name, kept.tracker),
+        files: new map[str, Local],
+        swarms: new map[str, int],
+        next_look: 0,
+        conflicts: [],
+        problem: ""
+    };
+    let signed: result[share.Signed] = json.from_json(value_or(
+        json.parse_json(value_or(read_file(kept_dir(name) + "index.json"), "")),
+        json.Json.null
+    ));
+    match signed {
+        case ok(s) {
+            match share.check(s, kept.key, 0) {
+                case ok(ix) {
+                    set f.signed = s;
+                    set f.index = ix;
+                    let files: result[map[str, Local]] = json.from_json(value_or(
+                        json.parse_json(value_or(read_file(kept_dir(name) + "files.json"), "")),
+                        json.Json.null
+                    ));
+                    set f.files = value_or(files, new map[str, Local]);
+                }
+                case err(_) {
+                }
+            }
+        }
+        case err(_) {
+        }
+    }
+    return ok(f);
+}
+
+# Keeps the index and what svorm knows of the files, so that a peer started again goes on from there.
+export fn save(f: Folder) -> result[void] uses swarm.Disk {
+    try fs.write_atomic(kept_dir(f.name) + "index.json", bytes.from_text(json.encode(f.signed)));
+    return fs.write_atomic(kept_dir(f.name) + "files.json", bytes.from_text(json.encode(f.files)));
+}
+
+# A share's line says whose it is and its version, else its conflicts or its problem.
+@spec("screen", "share")
+export fn note_of(f: Folder) -> str {
+    if f.problem != "" {
+        return f.problem;
+    }
+    var note = format("version {}", f.index.version);
+    if f.index.version == 0 {
+        set note = "no version yet";
+    }
+    if is_owner(f) {
+        set note = "owner, " + note;
+    }
+    if len(f.conflicts) == 1 {
+        return note + ", 1 conflict";
+    }
+    if len(f.conflicts) > 1 {
+        return note + format(", {} conflicts", len(f.conflicts));
+    }
+    return note;
+}
+
+export fn target(f: Folder, path: str) -> str {
+    return dir(f.name) + path;
+}
+
+export fn parts_for(f: Folder, id: str) -> str {
+    return kept_dir(f.name) + "parts/" + id + "/";
+}
+
+# Whether svorm knows the file at path and it has not changed since.
+export fn unchanged(f: Folder, path: str) -> bool uses file.read {
+    if not has(f.files, path) {
+        return false;
+    }
+    let l = f.files[path];
+    let size_now = value_or(fs.info(target(f, path)), fs.Info.missing);
+    return size_now == fs.Info.file(l.size) and value_or(fs.modified(target(f, path)), -1) == l.modified;
+}
+
+# The files that need a swarm: one entry for each swarm id (its first path), empty files and conflicts left out.
+@spec("share")
+export fn wanted(f: Folder) -> map[str, share.Entry] {
+    let out = new map[str, share.Entry];
+    for e in f.index.files {
+        if e.size > 0 and not has(out, e.id) and not any(f.conflicts, fn(c) => c == e.path) {
+            set out[e.id] = e;
+        }
+    }
+    return out;
+}
+
+# The swarm that shares entry e: as it is when svorm knows the file unchanged, else from its pieces.
+export fn swarm_for(
+    f: Folder,
+    e: share.Entry,
+    port: int,
+    timeout_ms: int,
+    now: int
+) -> result[swarm.Swarm] uses swarm.Disk {
+    let m = share.manifest_of(e, f.tracker);
+    if unchanged(f, e.path) and f.files[e.path].id == e.id {
+        return ok(swarm.open_whole(
+            m,
+            target(f, e.path),
+            f.files[e.path].modified,
+            port,
+            timeout_ms,
+            now
+        ));
+    }
+    return swarm.open(m, target(f, e.path), parts_for(f, e.id), port, timeout_ms, now);
+}
+
+fn share_url(f: Folder) -> str {
+    return f.tracker + "/shares/" + f.key;
+}
+
+# The version the tracker has.
+export fn remote_version(f: Folder) -> result[int] uses swarm.Net {
+    let r = try http.send("GET", share_url(f) + "/version", [], "", 2000);
+    if r.status != 200 {
+        return err(format("tracker: {}", r.status));
+    }
+    let v: VersionReply = try json.from_json(try json.parse_json(r.body));
+    return ok(v.version);
+}
+
+# The tracker's signed index.
+export fn fetch(f: Folder) -> result[share.Signed] uses swarm.Net {
+    let r = try http.send("GET", share_url(f), [], "", 10000);
+    if r.status != 200 {
+        return err(format("tracker: {}", r.status));
+    }
+    return json.from_json(try json.parse_json(r.body));
+}
+
+# Puts our signed index on the tracker.
+@spec("share/tracker")
+export fn publish(f: Folder) -> result[void] uses swarm.Net {
+    let headers = [new http.Header { name: "Content-Type", value: "application/json" }];
+    let r = try http.send("PUT", share_url(f), headers, json.encode(f.signed), 10000);
+    if r.status != 200 and r.status != 409 {
+        return err(format("tracker: {} {}", r.status, r.body));
+    }
+    return ok();
+}
+
+# Puts our index on the tracker again when the tracker's is older, as after it started again; the
+# tracker's version, or the problem.
+@spec("share/tracker")
+export fn keep_up(f: Folder) -> result[int] uses swarm.Net {
+    let v = try remote_version(f);
+    if v < f.index.version {
+        try publish(f);
+    }
+    return ok(v);
+}
+
+@spec("screen", "share")
+test "a share's line says whose it is and its version, its conflicts or its problem" {
+    let f = new Folder {
+        name: "photos",
+        key: "k",
+        tracker: "http://127.0.0.1:18480",
+        secret: bytes.from_text(""),
+        signed: new share.Signed { index: "", sig: "" },
+        index: empty_index("k", "photos", "http://127.0.0.1:18480"),
+        files: new map[str, Local],
+        swarms: new map[str, int],
+        next_look: 0,
+        conflicts: [],
+        problem: ""
+    };
+    expect_eq(note_of(f), "no version yet");
+    set f.index.version = 4;
+    expect_eq(note_of(f), "version 4");
+    set f.conflicts = ["a.txt"];
+    expect_eq(note_of(f), "version 4, 1 conflict");
+    set f.conflicts = ["a.txt", "b.txt"];
+    set f.secret = bytes.from_text("s");
+    expect_eq(note_of(f), "owner, version 4, 2 conflicts");
+    set f.problem = "tracker: 503";
+    expect_eq(note_of(f), "tracker: 503");
+}

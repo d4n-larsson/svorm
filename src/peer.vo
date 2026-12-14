@@ -2,21 +2,28 @@
 # runs the protocol, the announces and the screen.
 import choke;
 import core;
+import folder;
+import link;
 import manifest;
 import meter;
 import requests;
 import screen;
+import shares;
 import state;
 import std.bytes;
+import std.fs;
 import std.http;
+import std.option;
 import std.tcp;
 import std.text;
+import store;
 import swarm;
 import wire;
 
-# What a peer process needs: the checked swarm files, the request timeout and the port.
+# What a peer process needs: the checked swarm files, the shares, the request timeout and the port.
 export record Settings {
     ms: list[manifest.Manifest];
+    shares: list[str];
     timeout_ms: int;
     # The port to listen on, 0 for a free one.
     port: int;
@@ -30,19 +37,13 @@ const dial_ms = 500;
 # The most connections over all swarms: tcp.wait takes 256 at most, the listener included.
 const max_wires = 250;
 
-# A connection: the length of the frame body it waits for (0: a frame header), its swarm (-1 for one
-# that connected to us until its HELLO says which) and when it opened.
-record Wire {
-    sock: tcp.Conn[uses net, serve];
-    want: int;
-    swarm: int;
-    opened: int;
-}
-
 record Peer {
-    swarms: list[swarm.Swarm];
+    # The swarms by a key of their own, as those of shares come and go.
+    swarms: map[int, swarm.Swarm];
+    next_swarm: int;
+    folders: list[folder.Folder];
     listener: tcp.Listener;
-    wires: map[int, Wire];
+    wires: map[int, link.Wire];
     next_id: int;
     timeout_ms: int;
     display: screen.Display;
@@ -54,18 +55,27 @@ export fn run(st: Settings) -> result[void] uses console, clock, random, swarm.D
         tcp.listen(format("0.0.0.0:{}", st.port)),
         fn(e) => format("cannot listen on port {}: {}", st.port, tcp.tcp_error_text(e))
     );
-    let swarms = new list[swarm.Swarm];
-    for m in st.ms {
-        push(swarms, try swarm.open(m, l.port, st.timeout_ms, now_ms()));
+    let folders = new list[folder.Folder];
+    for name in st.shares {
+        push(folders, try folder.open(name));
     }
     let p = new Peer {
-        swarms: swarms,
+        swarms: new map[int, swarm.Swarm],
+        next_swarm: 1,
+        folders: folders,
         listener: l,
-        wires: new map[int, Wire],
+        wires: new map[int, link.Wire],
         next_id: 1,
         timeout_ms: st.timeout_ms,
         display: screen.new_display(now_ms())
     };
+    for m in st.ms {
+        let file = store.file_path(m.name);
+        let _ = add_swarm(
+            p,
+            try swarm.open(m, file, store.parts_dir(m.name), l.port, st.timeout_ms, now_ms())
+        );
+    }
     screen.start(p.display);
     let r = serve(p);
     screen.stop(p.display);
@@ -75,9 +85,9 @@ export fn run(st: Settings) -> result[void] uses console, clock, random, swarm.D
 fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm.Net {
     while not http.stopping() {
         try step(p);
-        screen.draw(p.display, p.swarms, p.listener.port, now_ms());
+        screen.draw(p.display, all_swarms(p), items(p), p.listener.port, now_ms());
     }
-    for s in p.swarms {
+    for s in all_swarms(p) {
         swarm.leave(s);
     }
     for id in keys(p.wires) {
@@ -90,21 +100,27 @@ fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm
 # Lets the protocol of each swarm ask for blocks, announces and dials when it is time, then sleeps until
 # a connection has something to read or another is waiting (at most wait_ms) and handles those.
 fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
-    for k, s in p.swarms {
+    for i, f in p.folders {
+        if now_ms() >= f.next_look {
+            shares.look(f);
+        }
+        reconcile(p, i);
+    }
+    for k in keys(p.swarms) {
+        let s = p.swarms[k];
         try perform(p, k, choke.tick(s.c, now_ms(), random_int(0, 2147483647)));
         try perform(p, k, requests.tick(s.c, now_ms(), random_int(0, 2147483647)));
         if not s.assembled and core.complete(s.c) {
-            try swarm.assemble(s);
+            try finish(p, s);
         }
         if now_ms() >= s.next_announce {
             swarm.announce(s, now_ms());
         }
-        if len(s.to_dial) > 0 {
-            let e = s.to_dial[0];
-            set s.to_dial = slice(s.to_dial, 1, len(s.to_dial));
-            let room = len(s.c.links) < core.max_links and len(p.wires) < max_wires;
-            if room and not core.known(s.c, e.ip, e.port) {
+        match next_dial(s, len(p.wires)) {
+            case some(e) {
                 dial(p, k, e.ip, e.port);
+            }
+            case none {
             }
         }
     }
@@ -127,6 +143,105 @@ fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
     return ok();
 }
 
+# The next peer of the swarm's list to dial, taken off the list; none when it is known or there is no room.
+@spec("peer/addresses")
+fn next_dial(s: swarm.Swarm, wires: int) -> option.Option[swarm.Entry] {
+    if len(s.to_dial) == 0 {
+        return option.Option.none;
+    }
+    let e = s.to_dial[0];
+    set s.to_dial = slice(s.to_dial, 1, len(s.to_dial));
+    if len(s.c.links) >= core.max_links or wires >= max_wires or core.known(s.c, e.ip, e.port) {
+        return option.Option.none;
+    }
+    return option.Option.some(e);
+}
+
+# The lines of the screen: each share, then each file shared on its own.
+fn items(p: Peer) -> list[screen.Item] {
+    let out = new list[screen.Item];
+    for f in p.folders {
+        let mine = map(
+            filter(keys(f.swarms), fn(id) => has(p.swarms, f.swarms[id])),
+            fn(id) => p.swarms[f.swarms[id]]
+        );
+        push(out, screen.share_item(f.name, mine, folder.note_of(f), f.problem != ""));
+    }
+    for s in all_swarms(p) {
+        if s.folder < 0 {
+            push(out, screen.file_item(s));
+        }
+    }
+    return out;
+}
+
+fn all_swarms(p: Peer) -> list[swarm.Swarm] {
+    return map(keys(p.swarms), fn(k) => p.swarms[k]);
+}
+
+fn add_swarm(p: Peer, s: swarm.Swarm) -> int {
+    let k = p.next_swarm;
+    set p.next_swarm = k + 1;
+    set p.swarms[k] = s;
+    return k;
+}
+
+# Stops sharing swarm k: its connections close, its tracker is told, and a share's pieces of it go.
+fn drop_swarm(p: Peer, k: int) uses swarm.Disk, swarm.Net {
+    for id, w in p.wires {
+        if w.swarm == k {
+            close_link(p, id);
+        }
+    }
+    let s = p.swarms[k];
+    swarm.leave(s);
+    if s.folder >= 0 and s.parts != "" {
+        match fs.delete_tree(s.parts) {
+            case ok(), err(_) {
+            }
+        }
+    }
+    remove(p.swarms, k);
+}
+
+# Opens a swarm for each file of share i that needs one and drops those no longer needed. The owner
+# shares only files it hashed and that are unchanged since; a swarm whose content another swarm of this
+# peer shares already is not opened twice.
+fn reconcile(p: Peer, i: int) uses clock, swarm.Disk, swarm.Net {
+    let f = p.folders[i];
+    let wanted = folder.wanted(f);
+    for id in keys(f.swarms) {
+        if not has(wanted, id) {
+            drop_swarm(p, f.swarms[id]);
+            remove(f.swarms, id);
+        }
+    }
+    for id, e in wanted {
+        let taken = any(all_swarms(p), fn(s) => bytes.to_hex(s.c.id) == id);
+        let whole = folder.unchanged(f, e.path) and f.files[e.path].id == id;
+        if not has(f.swarms, id) and not taken and (whole or not folder.is_owner(f)) {
+            match folder.swarm_for(f, e, p.listener.port, p.timeout_ms, now_ms()) {
+                case ok(s) {
+                    set s.folder = i;
+                    set f.swarms[id] = add_swarm(p, s);
+                }
+                case err(why) {
+                    set f.problem = why;
+                }
+            }
+        }
+    }
+}
+
+# A swarm has every piece: its file is put together; a share's file as shares.finish says.
+fn finish(p: Peer, s: swarm.Swarm) -> result[void] uses swarm.Disk {
+    if s.folder < 0 {
+        return swarm.assemble(s);
+    }
+    shares.finish(p.folders[s.folder], s);
+    return ok();
+}
+
 # A connection to us: its swarm is known from its HELLO.
 fn accept_one(p: Peer) uses clock, swarm.Net {
     match tcp.accept(p.listener, 1) {
@@ -134,7 +249,7 @@ fn accept_one(p: Peer) uses clock, swarm.Net {
             if len(p.wires) >= max_wires {
                 tcp.close_conn(conn);
             } else {
-                set p.wires[p.next_id] = new Wire {
+                set p.wires[p.next_id] = new link.Wire {
                     sock: conn,
                     want: 0,
                     swarm: -1,
@@ -153,7 +268,7 @@ fn dial(p: Peer, k: int, ip: str, port: int) uses clock, swarm.Net {
         case ok(conn) {
             let id = p.next_id;
             set p.next_id = id + 1;
-            set p.wires[id] = new Wire { sock: conn, want: 0, swarm: k, opened: now_ms() };
+            set p.wires[id] = new link.Wire { sock: conn, want: 0, swarm: k, opened: now_ms() };
             for o in core.open_link(p.swarms[k].c, id, ip, port) {
                 act(p, o);
             }
@@ -163,9 +278,9 @@ fn dial(p: Peer, k: int, ip: str, port: int) uses clock, swarm.Net {
     }
 }
 
-# The swarm whose id a HELLO payload carries, or -1.
+# The key of the swarm whose id a HELLO payload carries, or -1.
 @spec("peer/opening")
-fn swarm_of(swarms: list[swarm.Swarm], payload: bytes) -> int {
+fn swarm_of(swarms: map[int, swarm.Swarm], payload: bytes) -> int {
     if len(payload) != 34 {
         return -1;
     }
@@ -200,7 +315,7 @@ fn poll(p: Peer, id: int) -> result[void] uses clock, swarm.Disk, swarm.Net {
             return ok();
         }
         let w = p.wires[id];
-        match next_frame(w) {
+        match link.next_frame(w) {
             case ok(f) {
                 if w.swarm < 0 {
                     try identify(p, id, f);
@@ -221,28 +336,6 @@ fn poll(p: Peer, id: int) -> result[void] uses clock, swarm.Disk, swarm.Net {
         }
     }
     return ok();
-}
-
-# The next whole frame, err("wait") when it has not all come, or another err when the connection must close.
-fn next_frame(w: Wire) -> result[wire.Frame] uses swarm.Net {
-    if w.want == 0 {
-        let head = try map_err(tcp.read_exact(w.sock, 4, 1), wait_or_close);
-        let n = bytes.to_uint_be(head, 0, 4);
-        if not wire.valid_length(n) {
-            return err("bad length");
-        }
-        set w.want = n;
-    }
-    let body = try map_err(tcp.read_exact(w.sock, w.want, 1), wait_or_close);
-    set w.want = 0;
-    return ok(new wire.Frame { kind: body[0], payload: slice(body, 1, len(body)) });
-}
-
-fn wait_or_close(e: tcp.TcpError) -> str {
-    if e == tcp.TcpError.timed_out {
-        return "wait";
-    }
-    return tcp.tcp_error_text(e);
 }
 
 # Does what swarm k's protocol asked, in order: a piece is on disk before the HAVEs after it are sent.
@@ -291,7 +384,7 @@ fn act(p: Peer, o: state.Out) uses swarm.Net {
 fn close_link(p: Peer, id: int) {
     if has(p.wires, id) {
         let w = p.wires[id];
-        if w.swarm >= 0 {
+        if has(p.swarms, w.swarm) {
             state.drop(p.swarms[w.swarm].c, id);
         }
         tcp.close_conn(w.sock);
@@ -309,12 +402,33 @@ fn sample_swarm(name: str, content: str) -> swarm.Swarm {
 
 @spec("peer/opening")
 test "a connection to us belongs to the swarm its HELLO names" {
-    let a = sample_swarm("a.bin", "aaaa");
-    let b = sample_swarm("b.bin", "bbbb");
+    let both = new map[int, swarm.Swarm];
+    set both[3] = sample_swarm("a.bin", "aaaa");
+    set both[7] = sample_swarm("b.bin", "bbbb");
+    let a = both[3];
+    let b = both[7];
     let port = bytes.from_uint_be(7001, 2);
-    expect_eq(swarm_of([a, b], b.c.id + port), 1);
-    expect_eq(swarm_of([a, b], a.c.id + port), 0);
-    expect_eq(swarm_of([a, b], a.c.id), -1);
-    expect_eq(swarm_of([a, b], a.c.id + port + port), -1);
-    expect_eq(swarm_of([a], b.c.id + port), -1);
+    expect_eq(swarm_of(both, b.c.id + port), 7);
+    expect_eq(swarm_of(both, a.c.id + port), 3);
+    expect_eq(swarm_of(both, a.c.id), -1);
+    expect_eq(swarm_of(both, a.c.id + port + port), -1);
+    remove(both, 7);
+    expect_eq(swarm_of(both, b.c.id + port), -1);
+}
+
+@spec("peer/addresses")
+test "one listed peer is dialed each step, when it is unknown and there is room" {
+    let s = sample_swarm("a.bin", "aaaa");
+    let e1 = new swarm.Entry { ip: "10.0.0.1", port: 7001, left: 0 };
+    let e2 = new swarm.Entry { ip: "10.0.0.2", port: 7002, left: 0 };
+    set s.to_dial = [e1, e2];
+    expect_eq(next_dial(s, 0), option.Option.some(e1));
+    expect_eq(s.to_dial, [e2]);
+    let nothing: option.Option[swarm.Entry] = option.Option.none;
+    expect_eq(next_dial(s, max_wires), nothing);
+    expect_eq(s.to_dial, []);
+    expect_eq(next_dial(s, 0), nothing);
+    set s.to_dial = [e1];
+    set s.c.banned["10.0.0.1:7001"] = true;
+    expect_eq(next_dial(s, 0), nothing);
 }

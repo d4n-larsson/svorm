@@ -1,20 +1,21 @@
+import folder;
 import manifest;
 import peer;
 import std.bytes;
-import std.crypto;
 import std.fs;
 import std.web;
+import swarm;
 import tracker;
 
 const announce_var = "SWARM_ANNOUNCE_MS";
 const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
 const tracker_var = "SWARM_TRACKER";
 const port_var = "SWARM_PORT";
-const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...]";
+const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm share NAME | svorm follow LINK NAME";
 
 @spec("cli")
 fn main() -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(announce_var, timeout_var, tracker_var, port_var), serve {
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(announce_var, timeout_var, tracker_var, port_var), serve, entropy {
     let a = args();
     if not usage_ok(a) {
         eprint(usage);
@@ -26,7 +27,34 @@ fn main() -> result[void]
     if a[0] == "tracker" {
         return run_tracker();
     }
+    if a[0] == "share" {
+        return run_share(a[1]);
+    }
+    if a[0] == "follow" {
+        return run_follow(a[1], a[2]);
+    }
     return run_peer(slice(a, 1, len(a)));
+}
+
+# Makes data/NAME/ a share owned here and prints its link.
+fn run_share(name_arg: str) -> result[void]
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), env(tracker_var), entropy {
+    let name = try checked_name(name_arg);
+    let url = try map_err(
+        manifest.check_tracker(value_or(env(tracker_var), manifest.tracker_url)),
+        fn(e) => tracker_var + ": " + e
+    );
+    print(try folder.create_owner(name, url));
+    return ok();
+}
+
+# Makes data/NAME/ follow the share of LINK.
+fn run_follow(link: str, name_arg: str) -> result[void]
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/") {
+    let name = try checked_name(name_arg);
+    try folder.create_follower(name, link);
+    print("data/" + name + " follows the share: `svorm peer` keeps it in step");
+    return ok();
 }
 
 fn run_make(a: list[str]) -> result[void] uses console, file.read, file.write, env(tracker_var) {
@@ -48,41 +76,61 @@ fn run_peer(given: list[str]) -> result[void]
     let timeout_ms = try setting(timeout_var, env(timeout_var), 10000);
     let port = try port_setting(env(port_var));
     let listing = try map_err(fs.list_dir("data/"), fn(e) => "cannot read data/: " + e);
-    let names = try swarm_names(given, map(listing, fn(e) => e.name));
+    let shares = filter(
+        map(filter(listing, fn(e) => e.info == fs.Info.directory), fn(e) => e.name),
+        folder.is_share
+    );
+    let picked = try pick(given, map(listing, fn(e) => e.name), shares);
     let ms = new list[manifest.Manifest];
-    for name in names {
+    for name in picked.swarms {
         let source = try read_file("data/" + name + ".swarm");
         push(ms, try map_err(manifest.parse(name, source), fn(e) => name + ": " + e));
     }
     try distinct(ms);
-    return peer.run(new peer.Settings { ms: ms, timeout_ms: timeout_ms, port: port });
+    return peer.run(new peer.Settings {
+        ms: ms,
+        shares: picked.shares,
+        timeout_ms: timeout_ms,
+        port: port
+    });
 }
 
-# The files a peer shares: the NAMEs given, or every data/NAME.swarm when none is.
+record Picked {
+    swarms: list[str];
+    shares: list[str];
+}
+
+# What a peer shares: for each NAME given, data/NAME.swarm or the share data/NAME/; when none is
+# given, every swarm file and every share in data/.
 @spec("peer")
-fn swarm_names(given: list[str], in_data: list[str]) -> result[list[str]] {
-    if len(given) > 0 {
-        let seen = new map[str, bool];
-        for name in given {
-            if has(seen, name) {
-                return err(name + " is named twice");
-            }
-            set seen[name] = true;
-            let _ = try checked_name(name);
-        }
-        return ok(given);
-    }
-    let found = new list[str];
+fn pick(given: list[str], in_data: list[str], shares: list[str]) -> result[Picked] {
+    let files = new list[str];
     for f in in_data {
         let name = slice(f, 0, max(0, len(f) - 6));
         if slice(f, len(name), len(f)) == ".swarm" and manifest.valid_name(name) {
-            push(found, name);
+            push(files, name);
         }
     }
-    if len(found) == 0 {
-        return err("no swarm files in data/");
+    let is_file: fn(str) -> bool = fn(n) => any(files, fn(x) => x == n);
+    let is_share: fn(str) -> bool = fn(n) => any(shares, fn(x) => x == n);
+    if len(given) == 0 {
+        if len(files) + len(shares) == 0 {
+            return err("nothing to share in data/: no swarm file and no share");
+        }
+        return ok(new Picked { swarms: files, shares: shares });
     }
-    return ok(found);
+    let seen = new map[str, bool];
+    for name in given {
+        if has(seen, name) {
+            return err(name + " is named twice");
+        }
+        set seen[name] = true;
+        let _ = try checked_name(name);
+        if not is_file(name) and not is_share(name) {
+            return err("data/" + name + ".swarm or the share data/" + name + "/: neither is there");
+        }
+    }
+    return ok(new Picked { swarms: filter(given, is_file), shares: filter(given, is_share) });
 }
 
 # Two swarm files of the same swarm would share one id on the wire.
@@ -113,6 +161,12 @@ fn usage_ok(a: list[str]) -> bool {
         }
         case "peer" {
             return true;
+        }
+        case "share" {
+            return len(a) == 2;
+        }
+        case "follow" {
+            return len(a) == 3;
         }
         else {
             return false;
@@ -188,14 +242,7 @@ fn make(name_arg: str, size_arg: str, tracker_url: str) -> result[void]
     let piece_size = try checked_piece_size(size_arg);
     let path = "data/" + name;
     let size = try file_size(path);
-    let hashes = new list[bytes];
-    for i in 0..manifest.piece_count(size, piece_size) {
-        let piece = try map_err(
-            fs.read_at(path, i * piece_size, manifest.piece_len(size, piece_size, i)),
-            fn(e) => "cannot read " + path + ": " + e
-        );
-        push(hashes, crypto.sha256(piece));
-    }
+    let hashes = try swarm.hash_file(path, size, piece_size);
     let m = manifest.from_hashes(name, size, piece_size, hashes);
     set m.tracker = tracker_url;
     try write_file("data/" + name + ".swarm", manifest.encode(m));
@@ -229,14 +276,23 @@ test "commands, settings and piece sizes" {
     expect(usage_ok(["peer", "a.bin"]));
     expect(usage_ok(["peer", "a.bin", "b.bin"]));
     expect(usage_ok(["peer"]));
-    expect_eq(swarm_names(["a.bin", "b.bin"], []), ok(["a.bin", "b.bin"]));
-    expect_eq(swarm_names(["a.bin", "a.bin"], []), err("a.bin is named twice"));
-    expect(swarm_names(["../x"], []) != ok(["../x"]));
-    expect_eq(swarm_names([], ["a.bin", "a.bin.swarm", ".x.swarm", "b.swarm", "swarm"]), ok([
-        "a.bin",
-        "b"
-    ]));
-    expect_eq(swarm_names([], ["a.bin"]), err("no swarm files in data/"));
+    let in_data = ["a.bin", "a.bin.swarm", ".x.swarm", "b.swarm", "swarm", "photos"];
+    let both = new Picked { swarms: ["a.bin", "b"], shares: ["photos"] };
+    expect_eq(pick([], in_data, ["photos"]), ok(both));
+    expect_eq(pick(["photos", "a.bin"], in_data, ["photos"]), ok(new Picked {
+        swarms: ["a.bin"],
+        shares: ["photos"]
+    }));
+    expect_eq(pick(["a.bin", "a.bin"], in_data, []), err("a.bin is named twice"));
+    expect(pick(["../x"], in_data, []) != ok(both));
+    expect_eq(pick(["c"], in_data, []), err("data/c.swarm or the share data/c/: neither is there"));
+    expect_eq(pick([], ["a.bin"], []), err(
+        "nothing to share in data/: no swarm file and no share"
+    ));
+    expect(usage_ok(["share", "photos"]));
+    expect(not usage_ok(["share"]));
+    expect(usage_ok(["follow", "svorm:x@y", "photos"]));
+    expect(not usage_ok(["follow", "photos"]));
     let one = manifest.build("a.bin", bytes.from_text("abc"), 16384);
     let same = manifest.build("b.bin", bytes.from_text("abc"), 16384);
     let other = manifest.build("c.bin", bytes.from_text("xyz"), 16384);

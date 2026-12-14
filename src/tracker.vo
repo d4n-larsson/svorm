@@ -1,3 +1,6 @@
+import announce;
+import share;
+import shelf;
 import std.bytes;
 import std.http;
 import std.json;
@@ -23,6 +26,7 @@ export record Tracker {
     swarms: map[str, map[str, Seen]];
     total: int;
     per_ip: map[str, int];
+    shelf: shelf.Shelf;
 }
 
 export record PeerInfo {
@@ -40,28 +44,37 @@ record SwarmReply {
     peers: list[PeerInfo];
 }
 
-record Announce {
-    swarm: str;
-    port: int;
-    left: int;
-    stopped: bool;
-}
-
 export fn new_tracker(interval_ms: int) -> Tracker {
     return new Tracker {
         interval_ms: interval_ms,
         swarms: new map[str, map[str, Seen]],
         total: 0,
-        per_ip: new map[str, int]
+        per_ip: new map[str, int],
+        shelf: shelf.new_shelf()
     };
 }
 
 export fn app() -> web.App[Tracker, uses clock, random] {
     return web.web_app([
-        web.on_request("POST", "/announce", announce),
+        web.on_request("POST", "/announce", on_announce),
         web.on_request("GET", "/swarms/{id}", swarm),
-        web.on_request("GET", "/health/live", live)
+        web.on_request("GET", "/health/live", live),
+        web.on_upload("PUT", "/shares/{key}", share.max_index_bytes, put_share),
+        web.on_request(
+            "GET",
+            "/shares/{key}",
+            fn(t, req, vars) => ok(shelf.get(t.shelf, vars["key"]))
+        ),
+        web.on_request(
+            "GET",
+            "/shares/{key}/version",
+            fn(t, req, vars) => ok(shelf.version(t.shelf, vars["key"]))
+        )
     ]);
+}
+
+fn put_share(t: Tracker, req: http.BytesRequest, vars: map[str, str]) -> result[http.Response] {
+    return ok(shelf.put(t.shelf, vars["key"], value_or(bytes.to_text(req.body), "")));
 }
 
 # The IP address a request came from: its connection's "IP:port" without the port.
@@ -76,71 +89,6 @@ fn client_ip(req: http.Request) -> str {
 
 fn live(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response] {
     return ok(web.text_reply(200, "text/plain", "ok"));
-}
-
-fn is_hex_id(s: str) -> bool {
-    if len(s) != 64 {
-        return false;
-    }
-    for c in s {
-        if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")) {
-            return false;
-        }
-    }
-    return true;
-}
-
-fn int_member(fields: map[str, json.Json], key: str) -> result[int] {
-    if not has(fields, key) {
-        return err(key + " is missing");
-    }
-    match fields[key] {
-        case integer(n) {
-            return ok(n);
-        }
-        case null, boolean(_), number(_), text(_), array(_), object(_) {
-            return err(key + " is not an integer");
-        }
-    }
-}
-
-# The announce in a body, or the reason it is a 400.
-@spec("tracker/invalid")
-fn read_announce(body: str) -> result[Announce] {
-    let doc = try map_err(json.parse_json(body), fn(e) => "not JSON");
-    let fields = try map_err(json.as_object(doc), fn(e) => "not a JSON object");
-    if not has(fields, "swarm") {
-        return err("swarm is missing");
-    }
-    let id = try map_err(json.as_text(fields["swarm"]), fn(e) => "swarm is not text");
-    var stopped = false;
-    if has(fields, "stopped") {
-        set stopped = try map_err(
-            json.as_bool(fields["stopped"]),
-            fn(e) => "stopped is not true or false"
-        );
-    }
-    return ok(new Announce {
-        swarm: id,
-        port: try int_member(fields, "port"),
-        left: try int_member(fields, "left"),
-        stopped: stopped
-    });
-}
-
-# Why an announce is a 422, or "".
-@spec("tracker/invalid")
-fn unfit(a: Announce) -> str {
-    if not is_hex_id(a.swarm) {
-        return "swarm is not 64 lowercase hex digits";
-    }
-    if a.port < 1 or a.port > 65535 {
-        return "port is not 1 to 65535";
-    }
-    if a.left < 0 {
-        return "left is negative";
-    }
-    return "";
 }
 
 fn forget(t: Tracker, peers: map[str, Seen], key: str) {
@@ -212,9 +160,9 @@ fn listing(peers: map[str, Seen], except: str, seed: int) -> list[PeerInfo] {
 # The answer to an announce from ip at time now.
 @spec("tracker/announce", "tracker/limits")
 fn answer(t: Tracker, ip: str, body: str, now: int, seed: int) -> http.Response {
-    match read_announce(body) {
+    match announce.read(body) {
         case ok(a) {
-            let why = unfit(a);
+            let why = announce.unfit(a);
             if why != "" {
                 return web.problem_reply(422, why);
             }
@@ -248,7 +196,7 @@ fn answer(t: Tracker, ip: str, body: str, now: int, seed: int) -> http.Response 
     }
 }
 
-fn announce(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response]
+fn on_announce(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response]
     uses clock, random {
     return ok(answer(t, client_ip(req), req.body, now_ms(), random_int(0, 2147483647)));
 }

@@ -1,0 +1,54 @@
+# Signing a share's index: a key pair, a signature, and its check.
+#
+# TEMPORARY, NOT A SIGNATURE: vo has no Ed25519 yet (asked for as std.crypto.ed25519_keypair,
+# ed25519_sign and ed25519_verify). Until it has, this stand-in keeps the same shapes (a 32-byte
+# secret, a 32-byte public key, 64-byte signatures) so that the rest of svorm can be built and
+# tested, but its "signature" gives the secret away. The branch that holds it is not merged before
+# these functions call vo's Ed25519.
+import std.bytes;
+import std.crypto;
+
+export record KeyPair {
+    public: bytes;
+    secret: bytes;
+}
+
+export fn keypair() -> KeyPair uses entropy {
+    let secret = crypto.random_bytes(32);
+    return new KeyPair { public: public_of(secret), secret: secret };
+}
+
+export fn public_of(secret: bytes) -> bytes {
+    return crypto.sha256(secret);
+}
+
+export fn sign(secret: bytes, message: bytes) -> bytes {
+    return secret + crypto.hmac_sha256(secret, message);
+}
+
+@spec("share/index")
+export fn verify(public: bytes, message: bytes, signature: bytes) -> bool {
+    if len(signature) != 64 or len(public) != 32 {
+        return false;
+    }
+    let secret = slice(signature, 0, 32);
+    let mac = crypto.hmac_sha256(secret, message);
+    return crypto.same_bytes(crypto.sha256(secret), public) and crypto.same_bytes(mac, slice(
+        signature,
+        32,
+        64
+    ));
+}
+
+@spec("share/index")
+test "a signature verifies with its key and message only" {
+    let secret = crypto.sha256(bytes.from_text("a"));
+    let public = public_of(secret);
+    let other = public_of(crypto.sha256(bytes.from_text("b")));
+    let s = sign(secret, bytes.from_text("version 1"));
+    expect_eq(len(s), 64);
+    expect(verify(public, bytes.from_text("version 1"), s));
+    expect(not verify(public, bytes.from_text("version 2"), s));
+    expect(not verify(other, bytes.from_text("version 1"), s));
+    expect(not verify(public, bytes.from_text("version 1"), slice(s, 0, 63)));
+}

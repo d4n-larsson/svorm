@@ -4,6 +4,7 @@ import manifest;
 import meter;
 import state;
 import std.bytes;
+import std.crypto;
 import std.fs;
 import std.http;
 import std.json;
@@ -19,6 +20,14 @@ const retry_ms = 10000;
 export record Swarm {
     c: state.Core;
     name: str;
+    # Where the file is, and where its pieces wait until it is whole.
+    file: str;
+    parts: str;
+    # When the file had the content of its hashes (its time), so that a file changed since is not
+    # served; 0 when that is not checked.
+    stamp: int;
+    # The share whose file it is, -1 for none.
+    folder: int;
     tracker: str;
     next_announce: int;
     interval_ms: int;
@@ -42,18 +51,28 @@ record Listing {
     peers: list[Entry];
 }
 
-# The swarm of a checked swarm file, with the pieces already on disk.
-export fn open(m: manifest.Manifest, port: int, timeout_ms: int, now: int) -> result[Swarm]
-    uses Disk {
+# The swarm of a checked swarm file whose file is at `file`, with the pieces already on disk.
+export fn open(
+    m: manifest.Manifest,
+    file: str,
+    parts: str,
+    port: int,
+    timeout_ms: int,
+    now: int
+) -> result[Swarm] uses Disk {
     let c = state.new_core(m, port, timeout_ms);
     return ok(new Swarm {
         c: c,
         name: m.name,
+        file: file,
+        parts: parts,
+        stamp: 0,
+        folder: -1,
         tracker: m.tracker,
         next_announce: 0,
         interval_ms: 1000,
         answered: false,
-        assembled: try load(c, m.name),
+        assembled: try load(c, file, parts),
         meter: meter.new_meter(now),
         to_dial: []
     });
@@ -64,6 +83,10 @@ export fn open_sample(name: str, c: state.Core) -> Swarm {
     return new Swarm {
         c: c,
         name: name,
+        file: store.file_path(name),
+        parts: store.parts_dir(name),
+        stamp: 0,
+        folder: -1,
         tracker: manifest.tracker_url,
         next_announce: 0,
         interval_ms: 1000,
@@ -76,19 +99,18 @@ export fn open_sample(name: str, c: state.Core) -> Swarm {
 
 # Takes the pieces already on disk; whether data/NAME is the complete file. When it is not, its good
 # pieces are copied beside the others, which is where pieces are served from until the file is whole.
-fn load(c: state.Core, name: str) -> result[bool] uses Disk {
-    let path = store.file_path(name);
+fn load(c: state.Core, path: str, parts: str) -> result[bool] uses Disk {
     if offer_from(c, path) and try fs.info(path) == fs.Info.file(c.size) {
-        try fs.delete_tree(store.parts_dir(name));
+        try fs.delete_tree(parts);
         return ok(true);
     }
-    try fs.make_dir(store.parts_dir(name));
+    try fs.make_dir(parts);
     for i in 0..c.n {
         if c.ours[i] {
-            try fs.write_bytes(store.part_path(name, i), try read_piece(c, path, i));
+            try fs.write_bytes(store.part_path(parts, i), try read_piece(c, path, i));
         } else {
             let _ = core.offer(c, i, value_or(
-                fs.read_bytes(store.part_path(name, i)),
+                fs.read_bytes(store.part_path(parts, i)),
                 bytes.from_text(
                     ""
                 )
@@ -109,6 +131,49 @@ fn offer_from(c: state.Core, path: str) -> bool uses file.read {
     return good;
 }
 
+# The SHA-256 of each piece of the file at path, read one piece at a time.
+export fn hash_file(path: str, size: int, piece_size: int) -> result[list[bytes]] uses file.read {
+    let hashes = new list[bytes];
+    for i in 0..manifest.piece_count(size, piece_size) {
+        let piece = try map_err(
+            fs.read_at(path, i * piece_size, manifest.piece_len(size, piece_size, i)),
+            fn(e) => "cannot read " + path + ": " + e
+        );
+        push(hashes, crypto.sha256(piece));
+    }
+    return ok(hashes);
+}
+
+# The swarm of a file already whole at `file` as of `stamp` (its time), taken as is, unread.
+export fn open_whole(
+    m: manifest.Manifest,
+    file: str,
+    stamp: int,
+    port: int,
+    timeout_ms: int,
+    now: int
+) -> Swarm {
+    let c = state.new_core(m, port, timeout_ms);
+    for i in 0..c.n {
+        set c.ours[i] = true;
+    }
+    return new Swarm {
+        c: c,
+        name: m.name,
+        file: file,
+        parts: "",
+        stamp: stamp,
+        folder: -1,
+        tracker: m.tracker,
+        next_announce: 0,
+        interval_ms: 1000,
+        answered: false,
+        assembled: true,
+        meter: meter.new_meter(now),
+        to_dial: []
+    };
+}
+
 fn read_piece(c: state.Core, path: str, i: int) -> result[bytes] uses file.read {
     return fs.read_at(path, i * c.piece_size, manifest.piece_len(c.size, c.piece_size, i));
 }
@@ -116,13 +181,17 @@ fn read_piece(c: state.Core, path: str, i: int) -> result[bytes] uses file.read 
 # Puts the pieces together as data/NAME, in place of a damaged one, and drops them.
 @spec("peer/storage")
 export fn assemble(s: Swarm) -> result[void] uses Disk {
-    let whole = store.assembly_path(s.name);
+    let whole = store.assembly_path(s.parts);
     try fs.delete_tree(whole);
     for i in 0..s.c.n {
-        try fs.append_bytes(whole, try fs.read_bytes(store.part_path(s.name, i)));
+        try fs.append_bytes(whole, try fs.read_bytes(store.part_path(s.parts, i)));
     }
-    try fs.replace_file(whole, store.file_path(s.name));
-    try fs.delete_tree(store.parts_dir(s.name));
+    if store.parent(s.file) != "" {
+        try fs.make_dir(store.parent(s.file));
+    }
+    try fs.replace_file(whole, s.file);
+    try fs.delete_tree(s.parts);
+    set s.stamp = value_or(fs.modified(s.file), 0);
     set s.assembled = true;
     set s.next_announce = 0;
     return ok();
@@ -131,15 +200,19 @@ export fn assemble(s: Swarm) -> result[void] uses Disk {
 # Stores a checked piece until the file is whole.
 @spec("peer/storage")
 export fn save(s: Swarm, i: int, data: bytes) -> result[void] uses Disk {
-    return fs.write_bytes(store.part_path(s.name, i), data);
+    return fs.write_bytes(store.part_path(s.parts, i), data);
 }
 
-# A BLOCK frame of block b of piece i from disk, or a BUSY when it cannot be read.
+# A BLOCK frame of block b of piece i from disk, or a BUSY when it cannot be read or the file
+# changed since it was hashed.
+@spec("share/owner")
 export fn block_frame(s: Swarm, i: int, b: int) -> bytes uses file.read {
     let n = state.block_len(s.c, i, b);
-    var data = fs.read_at(store.file_path(s.name), i * s.c.piece_size + b * wire.block_size, n);
+    var data = fs.read_at(s.file, i * s.c.piece_size + b * wire.block_size, n);
     if not s.assembled {
-        set data = fs.read_at(store.part_path(s.name, i), b * wire.block_size, n);
+        set data = fs.read_at(store.part_path(s.parts, i), b * wire.block_size, n);
+    } else if s.stamp != 0 and value_or(fs.modified(s.file), 0) != s.stamp {
+        set data = err("changed since it was hashed");
     }
     match data {
         case ok(d) {

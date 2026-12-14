@@ -69,6 +69,7 @@ nav:
       - A first swarm: start/first-swarm.md
   - Guide:
       - How it works: guide/how-it-works.md
+      - Shared folders: guide/shares.md
       - Across machines: guide/network.md
   - Reference:
       - Commands and settings: reference/commands.md

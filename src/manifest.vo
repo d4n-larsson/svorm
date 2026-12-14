@@ -148,20 +148,27 @@ export fn parse(name: str, source: str) -> result[Manifest] {
     if m.name != name {
         return err("swarm file is for " + m.name + ", not " + name);
     }
-    if not valid_piece_size(m.piece_size) {
-        return err("swarm file: bad piece size");
-    }
-    if m.size < 1 or len(m.pieces) != piece_count(m.size, m.piece_size) {
-        return err("swarm file: the pieces do not fit the size");
-    }
-    if not all(m.pieces, is_hash) {
-        return err("swarm file: a piece hash is not 64 lowercase hex digits");
-    }
-    if swarm_id(raw_hashes(m)) != m.id {
-        return err("swarm file: the id does not match the pieces");
-    }
+    try map_err(check_pieces(m.size, m.piece_size, m.pieces, m.id), fn(e) => "swarm file: " + e);
     let _ = try map_err(check_tracker(m.tracker), fn(e) => "swarm file: " + e);
     return ok(m);
+}
+
+# Whether a size, piece size, piece hashes and id fit each other, as a swarm file's must.
+@spec("files/checked", "share/checked")
+export fn check_pieces(size: int, piece_size: int, pieces: list[str], id: str) -> result[void] {
+    if not valid_piece_size(piece_size) {
+        return err("bad piece size");
+    }
+    if size < 1 or len(pieces) != piece_count(size, piece_size) {
+        return err("the pieces do not fit the size");
+    }
+    if not all(pieces, is_hash) {
+        return err("a piece hash is not 64 lowercase hex digits");
+    }
+    if swarm_id(map(pieces, fn(h) => value_or(bytes.from_hex(h), bytes.from_text("")))) != id {
+        return err("the id does not match the pieces");
+    }
+    return ok();
 }
 
 fn sample(n: int) -> bytes {

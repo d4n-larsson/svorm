@@ -46,11 +46,13 @@ export fn stop(d: Display) uses console {
     }
 }
 
-# Draws the screen, at most every 250 ms.
+# Draws the screen, at most every 250 ms: one file's details when the peer shares only it, else a
+# line for each share and each file.
 @spec("screen")
-export fn draw(d: Display, swarms: list[swarm.Swarm], port: int, now: int) uses console {
+export fn draw(d: Display, swarms: list[swarm.Swarm], items: list[Item], port: int, now: int)
+    uses console {
     if due(d, map(swarms, fn(s) => s.meter), now) {
-        write(frame(d, swarms, port, now, terminal.size()));
+        write(frame(d, swarms, items, port, now, terminal.size()));
     }
 }
 
@@ -66,18 +68,18 @@ fn due(d: Display, meters: list[meter.Meter], now: int) -> bool {
     return true;
 }
 
-# The whole screen as one write: every row from the top, each cleared to its end. One file gets its
-# details, several a line each.
+# The whole screen as one write: every row from the top, each cleared to its end.
 fn frame(
     d: Display,
     swarms: list[swarm.Swarm],
+    items: list[Item],
     port: int,
     now: int,
     size: result[terminal.Size]
 ) -> str {
     let z = value_or(size, new terminal.Size { rows: 24, columns: 80 });
-    var lines = overview(d, swarms, port, now, z.rows, z.columns);
-    if len(swarms) == 1 {
+    var lines = overview(d, items, port, now, z.rows, z.columns);
+    if len(items) == 1 and not items[0].share and len(swarms) == 1 {
         let s = swarms[0];
         set lines = detail.render(d.started, s.meter, s.c, s.name, now, z.rows, z.columns);
     }
@@ -86,6 +88,63 @@ fn frame(
         push(out, paint.esc + str(i + 1) + ";1H" + line + paint.esc + "0m" + paint.esc + "K");
     }
     return join(out, "");
+}
+
+# A line of the screen of several: a file, or a share with all its files.
+export record Item {
+    name: str;
+    share: bool;
+    size: int;
+    have: int;
+    down: int;
+    up: int;
+    down_s: int;
+    up_s: int;
+    peers: int;
+    note: paint.Span;
+}
+
+# The line of a file shared on its own.
+export fn file_item(s: swarm.Swarm) -> Item {
+    let it = sum_of(s.name, false, [s]);
+    set it.note = tracker_cell(s.meter);
+    return it;
+}
+
+# The line of a share: its files together, and a note on its version, conflicts or problem.
+export fn share_item(name: str, swarms: list[swarm.Swarm], note: str, problem: bool) -> Item {
+    let it = sum_of(name + "/", true, swarms);
+    var style = detail.value_style;
+    if problem {
+        set style = detail.error_style;
+    }
+    set it.note = new paint.Span { style: style, text: note };
+    return it;
+}
+
+fn sum_of(name: str, is_share: bool, swarms: list[swarm.Swarm]) -> Item {
+    let it = new Item {
+        name: name,
+        share: is_share,
+        size: 0,
+        have: 0,
+        down: 0,
+        up: 0,
+        down_s: 0,
+        up_s: 0,
+        peers: 0,
+        note: new paint.Span { style: detail.label_style, text: "" }
+    };
+    for s in swarms {
+        set it.size = it.size + s.c.size;
+        set it.have = it.have + s.c.size - store.lacking(s.c, s.c.ours);
+        set it.down = it.down + s.meter.down;
+        set it.up = it.up + s.meter.up;
+        set it.down_s = it.down_s + s.meter.down_per_s;
+        set it.up_s = it.up_s + s.meter.up_per_s;
+        set it.peers = it.peers + len(filter(s.c.links, fn(l) => l.stage == 2));
+    }
+    return it;
 }
 
 # What the tracker last said, in a few words.
@@ -102,22 +161,33 @@ fn tracker_cell(m: meter.Meter) -> paint.Span {
     };
 }
 
-# The screen of several files: the totals, then a line for each file.
-@spec("screen")
+# The screen of several: the totals, then a line for each share and file.
+@spec("screen", "share")
 export fn overview(
     d: Display,
-    swarms: list[swarm.Swarm],
+    items: list[Item],
     port: int,
     now: int,
     rows: int,
     cols: int
 ) -> list[str] {
-    let lacking = filter(swarms, fn(s) => not core.complete(s.c));
+    let lacking = filter(items, fn(it) => it.have < it.size);
     var status = "seeding";
     if len(lacking) > 0 {
-        set status = format("downloading {} of {}", len(lacking), len(swarms));
+        set status = format("downloading {} of {}", len(lacking), len(items));
     }
-    let title = format(" svorm  {} files", len(swarms));
+    let shares = len(filter(items, fn(it) => it.share));
+    var parts = new list[str];
+    if shares > 0 {
+        push(parts, format("{} {}", shares, detail.plural(shares, "share")));
+    }
+    if len(items) - shares > 0 {
+        push(parts, format("{} {}", len(items) - shares, detail.plural(
+            len(items) - shares,
+            "file"
+        )));
+    }
+    let title = " svorm  " + join(parts, ", ");
     let gap = max(1, cols - text.display_width(title) - text.display_width(status) - 1);
     let out = [
         paint.paint(
@@ -135,11 +205,11 @@ export fn overview(
     var up = 0;
     var down_s = 0;
     var up_s = 0;
-    for s in swarms {
-        set down = down + s.meter.down;
-        set up = up + s.meter.up;
-        set down_s = down_s + s.meter.down_per_s;
-        set up_s = up_s + s.meter.up_per_s;
+    for it in items {
+        set down = down + it.down;
+        set up = up + it.up;
+        set down_s = down_s + it.down_s;
+        set up_s = up_s + it.up_s;
     }
     push(out, detail.row(
         "Speed",
@@ -153,38 +223,37 @@ export fn overview(
         ],
         cols
     ));
-    let up_for = units.duration(now - d.started);
     let listening = new paint.Span {
         style: detail.value_style,
-        text: format("0.0.0.0:{}  up {}", port, up_for)
+        text: format("0.0.0.0:{}  up {}", port, units.duration(now - d.started))
     };
     push(out, detail.row("Listening", [listening], cols));
     push(out, "");
-    let heading = "   " + text.align_left("FILE", 24) + text.align_right("SIZE", 10) + text.align_right("DONE", 8) + text.align_right("↓", 13) + text.align_right("↑", 13) + text.align_right("PEERS", 7) + "  TRACKER";
+    let heading = "   " + text.align_left("NAME", 24) + text.align_right("SIZE", 10) + text.align_right("DONE", 8) + text.align_right("↓", 13) + text.align_right("↑", 13) + text.align_right("PEERS", 7) + "  TRACKER";
     push(out, paint.paint([new paint.Span { style: detail.label_style, text: heading }], cols));
-    for s in swarms {
-        let have = s.c.size - store.lacking(s.c, s.c.ours);
-        let open = len(filter(s.c.links, fn(l) => l.stage == 2));
-        let spans = [
-            new paint.Span {
-                style: detail.value_style,
-                text: "   " + text.align_left(text.truncate(s.name, 23, "…"), 24) + text.align_right(units.human(s.c.size), 10) + text.align_right(units.percent(have, s.c.size), 8)
-            },
-            new paint.Span {
-                style: detail.down_style,
-                text: text.align_right(units.human(s.meter.down_per_s) + "/s", 13)
-            },
-            new paint.Span {
-                style: detail.up_style,
-                text: text.align_right(units.human(s.meter.up_per_s) + "/s", 13)
-            },
-            new paint.Span {
-                style: detail.value_style,
-                text: text.align_right(str(open), 7) + "  "
-            }
-        ];
-        push(spans, tracker_cell(s.meter));
-        push(out, paint.paint(spans, cols));
+    for it in items {
+        push(out, paint.paint(
+            [
+                new paint.Span {
+                    style: detail.value_style,
+                    text: "   " + text.align_left(text.truncate(it.name, 23, "…"), 24) + text.align_right(units.human(it.size), 10) + text.align_right(units.percent(it.have, max(1, it.size)), 8)
+                },
+                new paint.Span {
+                    style: detail.down_style,
+                    text: text.align_right(units.human(it.down_s) + "/s", 13)
+                },
+                new paint.Span {
+                    style: detail.up_style,
+                    text: text.align_right(units.human(it.up_s) + "/s", 13)
+                },
+                new paint.Span {
+                    style: detail.value_style,
+                    text: text.align_right(str(it.peers), 7) + "  "
+                },
+                it.note
+            ],
+            cols
+        ));
     }
     return detail.fill(out, rows, cols);
 }
@@ -312,7 +381,7 @@ test "several files: totals, then a line each" {
     meter.announced(a.meter, "", 3, 30000);
     meter.announced(b.meter, "tracker: refused", -1, 31000);
     let d = new_display(0);
-    let lines = overview(d, [a, b], 41007, 5000, 12, 100);
+    let lines = overview(d, [file_item(a), file_item(b)], 41007, 5000, 12, 100);
     expect_eq(len(lines), 12);
     for l in lines {
         expect(text.display_width(paint.plain(l)) <= 100);
@@ -333,6 +402,19 @@ test "several files: totals, then a line each" {
     for i in 0..4 {
         set a.c.ours[i] = true;
     }
-    expect(text.contains(paint.plain(overview(d, [a, b], 41007, 5000, 12, 100)[0]), "seeding"));
-    expect_eq(len(overview(d, [a, b], 41007, 5000, 3, 20)), 3);
+    expect(text.contains(
+        paint.plain(overview(d, [file_item(a), file_item(b)], 41007, 5000, 12, 100)[0]),
+        "seeding"
+    ));
+    expect_eq(len(overview(d, [file_item(a), file_item(b)], 41007, 5000, 3, 20)), 3);
+    let photos = share_item("photos", [a, b], "owner, version 3", false);
+    let broken = share_item("music", [], "tracker: refused", true);
+    let mixed = map(overview(d, [photos, broken, file_item(a)], 41007, 5000, 12, 100), paint.plain);
+    expect(text.contains(mixed[0], " svorm  2 shares, 1 file"));
+    expect(text.contains(mixed[6], "photos/"));
+    expect(text.contains(mixed[6], "128.0 KiB"));
+    expect(text.ends_with(mixed[6], "owner, version 3"));
+    expect(text.contains(mixed[7], "music/"));
+    expect(text.contains(mixed[7], "100.0%") or text.contains(mixed[7], "0.0%"));
+    expect_eq(broken.note.style, detail.error_style);
 }

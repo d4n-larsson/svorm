@@ -1,0 +1,215 @@
+# The owner's side of a share: it looks through the folder and signs and publishes a new version of the
+# index when the files changed.
+import folder;
+import manifest;
+import share;
+import std.bytes;
+import std.fs;
+import swarm;
+
+const look_ms = 5000;
+
+# A file is hashed only once it has not changed for this long, so that one being written is not shared half.
+const settle_ms = 5000;
+
+# A file found in the folder: its path, size and time.
+export record Found {
+    path: str;
+    size: int;
+    at: int;
+}
+
+# What to do about a file found: keep its entry as it is, or hash it.
+export variant Step {
+    keep(share.Entry);
+    hash(Found);
+}
+
+# What to do about the files found: a file svorm knows unchanged keeps its entry; a new or changed one is
+# hashed once it has not changed for settle_ms, and until then keeps its old entry if it has one. Files
+# with paths a share cannot hold are left out.
+@spec("share/owner", "share/paths")
+export fn plan(
+    found: list[Found],
+    files: map[str, folder.Local],
+    index: share.Index,
+    now: int
+) -> list[Step] {
+    let old = new map[str, share.Entry];
+    for e in index.files {
+        set old[e.path] = e;
+    }
+    let steps = new list[Step];
+    for x in found {
+        if share.valid_path(x.path) {
+            let known = has(files, x.path) and files[x.path].size == x.size and files[x.path].modified == x.at;
+            if known and has(old, x.path) {
+                push(steps, Step.keep(old[x.path]));
+            } else if now - x.at < settle_ms {
+                if has(old, x.path) {
+                    push(steps, Step.keep(old[x.path]));
+                }
+            } else {
+                push(steps, Step.hash(x));
+            }
+        }
+    }
+    return steps;
+}
+
+# Looks through the folder; when its files differ from the index, signs the next version, keeps it and
+# puts it on the tracker.
+@spec("share/owner")
+export fn look(f: folder.Folder, now: int) -> result[void] uses swarm.Disk, swarm.Net {
+    set f.next_look = now + look_ms;
+    let found = try walk(f, now);
+    let entries = try entries_of(f, plan(found, f.files, f.index, now));
+    set f.files = only(f.files, map(found, fn(x) => x.path));
+    if f.index.version > 0 and entries == f.index.files {
+        return keep_up(f);
+    }
+    sign_next(f, entries, value_or(folder.remote_version(f), 0));
+    try folder.save(f);
+    set f.problem = problem_of(folder.publish(f));
+    return ok();
+}
+
+# The files in the folder, .svorm left out.
+fn walk(f: folder.Folder, now: int) -> result[list[Found]] uses file.read {
+    let root = slice(folder.dir(f.name), 0, len(folder.dir(f.name)) - 1);
+    let found = new list[Found];
+    for p in try fs.walk_relative(root, fn(d) => d == ".svorm") {
+        let t = folder.target(f, p);
+        let size = size_of(value_or(fs.info(t), fs.Info.missing));
+        if size >= 0 {
+            push(found, new Found { path: p, size: size, at: value_or(fs.modified(t), now) });
+        }
+    }
+    return ok(found);
+}
+
+# The entries of the files, hashing those the plan says to; svorm then knows them.
+fn entries_of(f: folder.Folder, steps: list[Step]) -> result[list[share.Entry]] uses file.read {
+    let entries = new list[share.Entry];
+    for step in steps {
+        match step {
+            case keep(e) {
+                push(entries, e);
+            }
+            case hash(x) {
+                let ps = share.piece_size_for(x.size);
+                let hashes = try swarm.hash_file(folder.target(f, x.path), x.size, ps);
+                let e = share.entry_of(x.path, x.size, ps, hashes);
+                set f.files[x.path] = new folder.Local { size: x.size, modified: x.at, id: e.id };
+                push(entries, e);
+            }
+        }
+    }
+    return ok(entries);
+}
+
+# Signs the next version, after ours and the tracker's, with these files.
+@spec("share/index", "share/owner")
+fn sign_next(f: folder.Folder, entries: list[share.Entry], remote: int) {
+    let ix = new share.Index {
+        share: f.key,
+        version: max(f.index.version, remote) + 1,
+        name: f.name,
+        tracker: f.tracker,
+        files: entries
+    };
+    set f.signed = share.signed(ix, f.secret);
+    set f.index = ix;
+}
+
+fn problem_of(r: result[void]) -> str {
+    match r {
+        case ok() {
+            return "";
+        }
+        case err(e) {
+            return e;
+        }
+    }
+}
+
+fn keep_up(f: folder.Folder) -> result[void] uses swarm.Net {
+    set f.problem = problem_of(map_ok_void(folder.keep_up(f)));
+    return ok();
+}
+
+fn map_ok_void(r: result[int]) -> result[void] {
+    match r {
+        case ok(_) {
+            return ok();
+        }
+        case err(e) {
+            return err(e);
+        }
+    }
+}
+
+# The files svorm knows that are still there.
+fn only(files: map[str, folder.Local], paths: list[str]) -> map[str, folder.Local] {
+    let out = new map[str, folder.Local];
+    for p in paths {
+        if has(files, p) {
+            set out[p] = files[p];
+        }
+    }
+    return out;
+}
+
+fn size_of(i: fs.Info) -> int {
+    match i {
+        case file(n) {
+            return n;
+        }
+        case missing, directory, other {
+            return -1;
+        }
+    }
+}
+
+fn entry(path: str, content: str) -> share.Entry {
+    let m = manifest.build(path, bytes.from_text(content), 16384);
+    return new share.Entry {
+        path: path,
+        size: m.size,
+        piece_size: 16384,
+        pieces: m.pieces,
+        id: m.id
+    };
+}
+
+@spec("share/owner", "share/paths")
+test "a file is hashed when it is new or changed and has settled; one known unchanged keeps its entry" {
+    let a = entry("a.txt", "hello");
+    let b = entry("b.txt", "world");
+    let ix = folder.empty_index("k", "photos", manifest.tracker_url);
+    set ix.files = [a, b];
+    let files = new map[str, folder.Local];
+    set files["a.txt"] = new folder.Local { size: 5, modified: 100, id: a.id };
+    set files["b.txt"] = new folder.Local { size: 5, modified: 100, id: b.id };
+    let same_a = new Found { path: "a.txt", size: 5, at: 100 };
+    let new_c = new Found { path: "c.txt", size: 3, at: 1000 };
+    let fresh_d = new Found { path: "d.txt", size: 3, at: 9000 };
+    let changed_b = new Found { path: "b.txt", size: 6, at: 8000 };
+    let bad = new Found { path: "a\\b", size: 1, at: 100 };
+    let found = [same_a, changed_b, new_c, fresh_d, bad];
+    expect_eq(plan(found, files, ix, 10000), [Step.keep(a), Step.keep(b), Step.hash(new_c)]);
+    expect_eq(plan(found, files, ix, 13000), [
+        Step.keep(a),
+        Step.hash(changed_b),
+        Step.hash(new_c)
+    ]);
+    expect_eq(plan(found, files, ix, 14000), [
+        Step.keep(a),
+        Step.hash(changed_b),
+        Step.hash(new_c),
+        Step.hash(fresh_d)
+    ]);
+    expect_eq(plan([same_a], new map[str, folder.Local], ix, 10000), [Step.hash(same_a)]);
+    expect_eq(only(files, ["a.txt", "z.txt"]), only(files, ["a.txt"]));
+    expect_eq(len(only(files, ["a.txt"])), 1);
+}

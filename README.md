@@ -9,6 +9,11 @@ at once (rarest first, and from every peer that has them at the end), check ever
 hash, ban peers that send bad data, and keep serving once they have the whole file. Each uploads to
 4 peers at a time: the 3 that send it the most, and one chosen at random (tit-for-tat).
 
+A **share** is a folder kept in step on every machine that follows it: its owner's peer notices
+files that are added, changed or removed, signs a new version of the folder's index, and the
+followers' peers fetch what changed. A follower never overwrites or deletes a file it did not put
+there itself.
+
 The documentation is at [d4n-larsson.github.io/svorm](https://d4n-larsson.github.io/svorm/).
 What it must do, wire protocol included, is in [src/vo.spec](src/vo.spec): one requirement per line,
 each proven by the tests that name it.
@@ -20,12 +25,18 @@ Every command works in the current directory's `data/`.
 ```sh
 vo run src/main.vo -- make NAME [PIECE_SIZE]   # data/NAME -> data/NAME.swarm, prints the swarm id
 vo run src/main.vo -- tracker                  # HTTP tracker on port 18480, every interface
-vo run src/main.vo -- peer [NAME...]           # share each data/NAME using data/NAME.swarm, or
-                                               # every data/*.swarm when no NAME is given
+vo run src/main.vo -- peer [NAME...]           # share each data/NAME using data/NAME.swarm, or the
+                                               # share data/NAME/; everything in data/ when no NAME
+vo run src/main.vo -- share NAME               # make data/NAME/ a share owned here; prints its link
+vo run src/main.vo -- follow LINK NAME         # make data/NAME/ follow the share of LINK
 ```
 
-One `peer` process shares any number of files on one port. When standard output is a terminal it
-shows a live screen. For several files, that's a line each with its progress, speeds and peers. For
+`share` and `follow` only set the folder up; `peer` runs it. A share's link is
+`svorm:KEY@TRACKER`: the owner's public key and the tracker (`SWARM_TRACKER`).
+
+One `peer` process shares any number of files and shares on one port. When standard output is a
+terminal it shows a live screen. For several, that's a line each with its progress, speeds and
+peers (a share's line also says its version and any conflicts). For
 one file, it's the file and its progress, a map of the pieces (█ ours, ▓ partly ours or requested,
 ░ missing), download and upload speeds, the tracker's last answer, and each connection with how
 much of the file it has and what moved over it.
@@ -53,6 +64,19 @@ takes each peer's IP from its connection: a peer that reaches it at 127.0.0.1 is
 127.0.0.1, so give `SWARM_TRACKER` the tracker's network address, never 127.0.0.1, when other
 machines join. A peer behind NAT can download, but others can only reach it if its port is
 forwarded: set `SWARM_PORT` and forward that port to the machine.
+
+### A shared folder
+
+```sh
+# the owner
+mkdir -p data/photos && cp -r ~/Pictures/2026 data/photos/
+SWARM_TRACKER=http://192.168.1.10:18480 vo run src/main.vo -- share photos   # prints svorm:…@http://…
+vo run src/main.vo -- peer
+
+# each follower
+vo run src/main.vo -- follow 'svorm:…@http://192.168.1.10:18480' photos
+vo run src/main.vo -- peer          # data/photos/ fills, and follows every change
+```
 
 ### Example
 
@@ -95,7 +119,14 @@ voke build site   # the documentation site in build/site (site/), with its tools
 | `src/state.vo` | the protocol's state: links, requests, pieces being put together, actions |
 | `src/paint.vo`, `src/units.vo` | colored text cut to a width; sizes, times and percentages |
 | `src/store.vo` | where pieces live on disk |
+| `src/share.vo` | a share's link, paths and signed index |
+| `src/sign.vo` | signing an index (Ed25519) |
+| `src/folder.vo` | a share in a peer: its folder, what `.svorm/` keeps, the tracker's copy |
+| `src/owner.vo`, `src/follower.vo` | the owner's scan and new versions; a follower taking them |
+| `src/shares.vo` | what the peer loop does for its shares |
+| `src/link.vo` | a connection and reading whole frames |
 | `src/tracker.vo` | the tracker's HTTP routes |
+| `src/announce.vo`, `src/shelf.vo` | an announce, read and checked; the shares' signed indexes |
 | `site/` | the documentation site (MkDocs), published by `.github/workflows/pages.yml` |
 
 ## Checks
