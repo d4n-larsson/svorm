@@ -197,6 +197,7 @@ share.vo:sample_index pure
 share.vo:signed pure
 share.vo:test "an index is taken only signed by its share's key, newer, with good paths and files" pure
 share.vo:test "links and paths" pure
+share.vo:test "signatures are RFC 8032's Ed25519" pure
 share.vo:valid_path pure
 shares.vo:finish uses file.read("data/"), file.write("data/"), file.delete("data/")
 shares.vo:look uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
@@ -209,11 +210,6 @@ shelf.vo:sample pure
 shelf.vo:test "the shelf keeps the newest signed index of each share and refuses the rest" pure
 shelf.vo:version pure
 shelf.vo:version_of pure
-sign.vo:keypair uses entropy
-sign.vo:public_of pure
-sign.vo:sign pure
-sign.vo:test "a signature verifies with its key and message only" pure
-sign.vo:verify pure
 state.vo:asked_index pure
 state.vo:block_len pure
 state.vo:blocks_in pure

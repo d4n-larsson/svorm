@@ -1,8 +1,8 @@
 # The tracker's shelf of shares: the latest signed index of each, taken only when it checks out.
 import manifest;
 import share;
-import sign;
 import std.bytes;
+import std.crypto;
 import std.http;
 import std.json;
 import std.text;
@@ -113,7 +113,7 @@ fn sample(n: int, secret_hex: str, content: str) -> share.Signed {
         id: m.id
     };
     let ix = new share.Index {
-        share: bytes.to_hex(sign.public_of(secret)),
+        share: bytes.to_hex(crypto.ed25519_public(secret)),
         version: n,
         name: "photos",
         tracker: manifest.tracker_url,
@@ -123,7 +123,9 @@ fn sample(n: int, secret_hex: str, content: str) -> share.Signed {
 }
 
 fn key_of(secret_hex: str) -> str {
-    return bytes.to_hex(sign.public_of(value_or(bytes.from_hex(secret_hex), bytes.from_text(""))));
+    return bytes.to_hex(crypto.ed25519_public(value_or(bytes.from_hex(secret_hex), bytes.from_text(
+        ""
+    ))));
 }
 
 @spec("share/checked", "share/tracker")

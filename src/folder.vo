@@ -1,8 +1,8 @@
 # A share in a peer process: its folder data/NAME/, what svorm keeps about it in data/NAME/.svorm/, and
 # its index on the tracker. owner.vo and follower.vo keep the index and the files in step.
 import share;
-import sign;
 import std.bytes;
+import std.crypto;
 import std.fs;
 import std.http;
 import std.json;
@@ -71,7 +71,7 @@ export fn create_owner(name: str, tracker: str) -> result[str] uses entropy, swa
         if is_share(name) {
             return err("data/" + name + " follows a share already");
         }
-        let k = sign.keypair();
+        let k = crypto.ed25519_keypair();
         try fs.make_dir(kept_dir(name));
         try fs.write_atomic(secret_path, bytes.from_text(bytes.to_hex(k.secret)));
         try fs.set_mode(secret_path, "600");
@@ -118,7 +118,7 @@ export fn open(name: str) -> result[Folder] uses file.read {
             bytes.from_hex(trim(hex)),
             fn(e) => "data/" + name + "/.svorm/secret is not hex"
         );
-        if bytes.to_hex(sign.public_of(secret)) != kept.key {
+        if bytes.to_hex(crypto.ed25519_public(secret)) != kept.key {
             return err("data/" + name + "/.svorm/secret is not the share's");
         }
     }

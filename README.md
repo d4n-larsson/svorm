@@ -120,7 +120,6 @@ voke build site   # the documentation site in build/site (site/), with its tools
 | `src/paint.vo`, `src/units.vo` | colored text cut to a width; sizes, times and percentages |
 | `src/store.vo` | where pieces live on disk |
 | `src/share.vo` | a share's link, paths and signed index |
-| `src/sign.vo` | signing an index (Ed25519) |
 | `src/folder.vo` | a share in a peer: its folder, what `.svorm/` keeps, the tracker's copy |
 | `src/owner.vo`, `src/follower.vo` | the owner's scan and new versions; a follower taking them |
 | `src/shares.vo` | what the peer loop does for its shares |
