@@ -1,3 +1,5 @@
+<img src="icon.svg" alt="" width="96" align="right">
+
 # svorm
 
 svorm (a swarm with vo in it) is peer-to-peer file sharing in the [vo](https://github.com/d4n-larsson/volang) language, in the style of

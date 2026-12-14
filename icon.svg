@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-label="svorm">
+  <defs>
+    <path id="cell" d="M0,-4.3 L3.72,-2.15 L3.72,2.15 L0,4.3 L-3.72,2.15 L-3.72,-2.15 Z"/>
+  </defs>
+  <use href="#cell" x="16" y="16" fill="#88C0D0"/>
+  <use href="#cell" x="25" y="16" fill="#A3BE8C"/>
+  <use href="#cell" x="20.5" y="8.2" fill="#A3BE8C"/>
+  <use href="#cell" x="11.5" y="8.2" fill="#EBCB8B"/>
+  <use href="#cell" x="7" y="16" fill="#4C566A"/>
+  <use href="#cell" x="11.5" y="23.8" fill="#A3BE8C"/>
+  <use href="#cell" x="20.5" y="23.8" fill="#B48EAD"/>
+</svg>
