@@ -1,4 +1,4 @@
-# The file work of a peer that watches data/: what is there, and making and opening swarm files.
+# The file work of a peer that watches ~/svorm/: what is there, and making and opening swarm files.
 import manifest;
 import share;
 import std.bytes;
@@ -12,7 +12,7 @@ export record Looked {
     swarm_files: list[str];
 }
 
-# The files and the NAMEs of the swarm files in data/.
+# The files and the NAMEs of the swarm files in ~/svorm/.
 export fn look(now: int) -> result[Looked] uses file.read {
     let out = new Looked { files: [], swarm_files: [] };
     for e in try fs.list_dir(store.root()) {
@@ -52,14 +52,14 @@ export fn make(
     return ok(swarm.open_whole(m, path, f.at, port, timeout_ms, now));
 }
 
-# The swarm of data/NAME.swarm.
+# The swarm of ~/svorm/NAME.swarm.
 export fn open(name: str, port: int, timeout_ms: int, now: int) -> result[swarm.Swarm]
     uses swarm.Disk {
     let m = try manifest.parse(name, try read_file(store.file_path(name) + ".swarm"));
     return swarm.open(m, store.file_path(name), store.parts_dir(name), port, timeout_ms, now);
 }
 
-# Deletes data/NAME.swarm, when it is still there.
+# Deletes ~/svorm/NAME.swarm, when it is still there.
 export fn forget(name: str) uses swarm.Disk {
     match fs.delete(store.file_path(name) + ".swarm") {
         case ok(), err(_) {

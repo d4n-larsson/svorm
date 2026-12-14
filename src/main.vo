@@ -69,7 +69,7 @@ fn tracker_setting() -> result[str] uses file.read, env(tracker_var) {
     );
 }
 
-# Makes data/NAME/ a share owned here and prints its link.
+# Makes ~/svorm/NAME/ a share owned here and prints its link.
 fn run_share(name_arg: str) -> result[void]
     uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), env(tracker_var), entropy {
     let name = try checked_name(name_arg);
@@ -81,7 +81,7 @@ fn run_share(name_arg: str) -> result[void]
     return ok();
 }
 
-# Makes data/NAME/ follow the share of LINK.
+# Makes ~/svorm/NAME/ follow the share of LINK.
 fn run_follow(link: str, name_arg: str) -> result[void]
     uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/") {
     let name = try checked_name(name_arg);
@@ -181,8 +181,8 @@ record Picked {
     shares: list[str];
 }
 
-# What a peer shares: for each NAME given, data/NAME.swarm or the share data/NAME/; when none is
-# given, every swarm file and every share in data/.
+# What a peer shares: for each NAME given, ~/svorm/NAME.swarm or the share ~/svorm/NAME/; when none is
+# given, every swarm file and every share in ~/svorm/.
 @spec("peer")
 fn pick(given: list[str], in_data: list[str], shares: list[str]) -> result[Picked] {
     let files = new list[str];

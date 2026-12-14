@@ -1,11 +1,11 @@
-# What a peer given no NAME does about data/: files to hash and share, swarm files to share, files that
+# What a peer given no NAME does about ~/svorm/: files to hash and share, swarm files to share, files that
 # changed, and files and swarm files that went.
 import manifest;
 
 # How long a file must stay unchanged before it is hashed, so that one being copied in is not shared half.
 export const settle_ms = 5000;
 
-# A file in data/ (not a swarm file): its NAME, size and time.
+# A file in ~/svorm/ (not a swarm file): its NAME, size and time.
 export record Seen {
     name: str;
     size: int;
@@ -22,7 +22,7 @@ export record Open {
 export variant Act {
     # Hash the file, write its swarm file and share it.
     make(Seen);
-    # Share data/NAME.swarm.
+    # Share ~/svorm/NAME.swarm.
     open(str);
     # Stop sharing the old content, then as make.
     remake(Seen);
@@ -33,7 +33,7 @@ export variant Act {
     }
 }
 
-# The acts for data/ as it is: its files, the NAMEs of its swarm files, and what the peer shares.
+# The acts for ~/svorm/ as it is: its files, the NAMEs of its swarm files, and what the peer shares.
 @spec("peer/watch")
 export fn plan(files: list[Seen], swarm_files: list[str], open: list[Open], now: int) -> list[Act] {
     let file = new map[str, Seen];

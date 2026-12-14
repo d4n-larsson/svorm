@@ -1,6 +1,6 @@
 /// html | div.vo-hero
 
-<p class="vo-hero__meta"><span>SVORM</span><span>VO 0.35</span></p>
+<p class="vo-hero__meta"><span>SVORM</span><span>VO 0.36</span></p>
 <p class="vo-hero__kicker">PEER-TO-PEER FILE SHARING / WRITTEN IN VO</p>
 
 //// html | div.vo-hero__grid

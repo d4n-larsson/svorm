@@ -14,6 +14,9 @@ on each [release](https://github.com/d4n-larsson/svorm/releases), with `SHA256SU
   `~/svorm/.svorm/`.
 - **Settings are kept** in `~/svorm/.svorm/settings.json`; `SWARM_TRACKER` and `SWARM_PORT` count
   instead when set.
+- **Faster connections.** Built with vo 0.36.0, whose pinned TLS dial no longer waits for the
+  handshake: two peers that dial each other at once used to wait 1.5 s on each other.
+- **A tracker in a container for development:** `docker compose up -d` (see `compose.yaml`).
 
 ## 0.2.0
 

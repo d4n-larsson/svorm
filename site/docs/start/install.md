@@ -28,7 +28,7 @@ every machine that shares files.
 
 ## From source
 
-svorm is written in [vo](https://github.com/d4n-larsson/volang) and builds with vo 0.35 or later. Get vo
+svorm is written in [vo](https://github.com/d4n-larsson/volang) and builds with vo 0.36 or later. Get vo
 from its [releases](https://github.com/d4n-larsson/volang/releases) the same way, then:
 
 ```console

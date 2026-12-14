@@ -30,7 +30,7 @@ export record Settings {
     timeout_ms: int;
     # The port to listen on, 0 for a free one.
     port: int;
-    # Whether to watch data/ for files to share (when given no NAME), and the tracker for their swarm files.
+    # Whether to watch ~/svorm/ for files to share (when given no NAME), and the tracker for their swarm files.
     watch: bool;
     tracker: str;
 }
@@ -42,7 +42,7 @@ const wait_ms = 100;
 # A dial includes the TLS handshake: a few round trips.
 const dial_ms = 1500;
 
-# How often a peer given no NAME looks through data/.
+# How often a peer given no NAME looks through ~/svorm/.
 const watch_ms = 5000;
 
 # accept returns at once after tcp.wait: the TLS handshake runs in the connection's first reads, and a
@@ -190,7 +190,7 @@ export fn items(p: Peer) -> list[item.Item] {
     return item.lines_of(p.folders, p.swarms);
 }
 
-# Shares what data/ holds, as watch.plan says; a file that cannot be read or hashed is tried again later.
+# Shares what ~/svorm/ holds, as watch.plan says; a file that cannot be read or hashed is tried again later.
 @spec("peer")
 fn watch_data(p: Peer) uses clock, swarm.Disk, swarm.Net {
     let looked = value_or(auto.look(now_ms()), new auto.Looked { files: [], swarm_files: [] });
