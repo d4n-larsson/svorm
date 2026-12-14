@@ -1,0 +1,7 @@
+rule swarm {
+    in  = glob("src/*.vo") + ["src/vo.effects"]
+    out = ["build/swarm"]
+    run = ["vo", "build", "-o", "build/swarm", "src/main.vo"]
+}
+
+rule all { in = outputs("swarm") }
