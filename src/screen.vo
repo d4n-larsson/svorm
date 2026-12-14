@@ -373,7 +373,7 @@ test "one screen, exactly" {
     let l = c.links[0];
     set l.stage = 2;
     set l.owned = [true, true, true, false];
-    push(l.asked, new state.Req { piece: 2, sent: 0 });
+    push(l.asked, new state.Req { piece: 2, block: 0, sent: 0 });
     set c.pending[2] = true;
     let _ = core.open_link(c, 2, "10.0.0.3", 0);
     set c.banned["10.0.0.4:7001"] = true;

@@ -21,25 +21,27 @@ tracker/expiry A peer that has not announced for 3 announce intervals is forgott
 tracker/limits The tracker knows at most 100000 peers, at most 64 of them from one IP address. An announce of a new peer from an address that has 64 is 429, and one when the tracker knows 100000 is 503, after the silent peers are forgotten.
     pure
 tracker/swarms GET /swarms/ID lists every peer of the swarm with its IP address and port, [] for an unknown swarm; GET /health/live is 200; any other path is 404.
-wire Peers talk over TCP in frames: a 4-byte big-endian length L, then L bytes, the first the kind, the rest its payload. HELLO (0): the swarm id as 32 raw bytes and the sender's listening port (2 bytes); BITFIELD (1): one bit per piece; HAVE (2), REQUEST (3) and BUSY (5): a piece index (4 bytes); PIECE (4): the index, then the piece's bytes.
-wire/frames A frame decodes back to the kind and payload it was encoded from, and a frame cut short does not decode. A length of 0 or over 5 + piece_size, an unknown kind or a payload of the wrong length for its kind closes the connection.
+wire Peers talk over TCP in frames: a 4-byte big-endian length L, then L bytes, the first the kind, the rest its payload. HELLO (0): the swarm id as 32 raw bytes and the sender's listening port (2 bytes); BITFIELD (1): one bit per piece; HAVE (2): a piece index (4 bytes); REQUEST (3) and BUSY (5): a piece index and a block index (4 bytes each); BLOCK (4): the two indexes, then the block's bytes. Block b of a piece is its 16384 bytes from b * 16384, the last block of a piece shorter when it must be.
+wire/frames A frame decodes back to the kind and payload it was encoded from, and a frame cut short does not decode. A length of 0 or over 9 + 16384, an unknown kind or a payload of the wrong length for its kind closes the connection.
     pure
 wire/bitfield In a BITFIELD, bit 0x80 >> (i % 8) of byte i / 8 is set when the sender has piece i; it has ceil(n / 8) bytes and the spare bits are 0.
     pure
 peer A peer shares data/NAME with the other peers of its swarm, downloads what it lacks, and serves what it has.
 peer/opening Both sides send HELLO, then BITFIELD, as soon as a connection opens. The first frame received must be a HELLO with this swarm's id, the second a BITFIELD; a HELLO or BITFIELD after those, or an index past the last piece, closes the connection.
     pure
-peer/requests A peer keeps up to 4 requests waiting on each connection, never more, asks for each piece on one connection at a time, and starts on pieces a peer announces with HAVE. After a BUSY it does not ask that peer for that piece again for 1 second.
+peer/requests A peer asks for blocks, up to 16 waiting on each connection, never more, and asks for each block on one connection at a time. It asks for the blocks nobody was asked for of the pieces it started before it starts another piece, and starts on pieces a peer announces with HAVE. After a BUSY it does not ask that peer for that piece again for 1 second.
     pure
 peer/rarest The next piece to ask a peer for is one that peer has, we lack and have asked nobody for, held by the fewest connected peers; ties are broken at random.
     pure
-peer/checking A PIECE whose bytes do not match the piece's hash or length, or that answers no request, bans the sender: the connection closes, the bytes are dropped, and its address (its IP and the port in its HELLO) is never dialed again and is closed right after its HELLO when it connects, until the peer ends.
+peer/checking A BLOCK that answers no request or has the wrong length bans the sender. When the last block of a piece comes, the piece is checked against its hash; a piece that does not match bans every peer that sent a block of it and is asked for again. A ban closes the peer's connection, drops the bytes, and its address (its IP and the port in its HELLO) is never dialed again and is closed right after its HELLO when it connects, until the peer ends.
     pure
 peer/addresses A peer listens on a free port of every network interface and dials the IP and port the tracker lists. It knows a peer that connects by the IP it connects from and the port in its HELLO; a peer with the same port at another IP is another peer.
     pure
-peer/serving A REQUEST for a piece the peer has is answered with that PIECE, or BUSY; a REQUEST for a piece it has not announced closes the connection.
+peer/serving A REQUEST for a block of a piece the peer has is answered with that BLOCK, or BUSY; a REQUEST for a piece it has not announced, or for a block past the piece's last, closes the connection.
     pure
-peer/timeouts A connection whose oldest request has waited SWARM_REQUEST_TIMEOUT_MS is closed, and its requests go back to be asked of other peers.
+peer/timeouts A connection that has sent no BLOCK for SWARM_REQUEST_TIMEOUT_MS while a request waited that long is closed, and its requests go back to be asked of other peers; a slow connection that keeps sending blocks stays open.
+    pure
+peer/endgame Once every piece the peer lacks is started, it also asks each connection for the blocks still missing that it was not asked for yet, even when another connection was. The first copy of a block counts; a copy that comes later answers its request and is dropped.
     pure
 peer/storage A checked piece is written to disk before it is announced with HAVE to every connection, so that a peer killed and started again still has every piece it announced. Until the file is whole its pieces wait in data/.NAME.parts/; data/NAME is only ever the complete file.
 peer/left A peer announces to the tracker how many bytes it still lacks, the short last piece counted as it is.
@@ -51,6 +53,6 @@ screen On a terminal a peer draws a live screen, at most every 250 ms and never 
 #   has them all serves them from data/NAME;
 #   a peer announces at start and every interval, and dials the peers it is told about (at most 30
 #   connections), starting to download within a second;
-#   a swarm whose only seeder sends each piece once completes, the peers trading the rest;
+#   a swarm whose only seeder sends each piece about once completes, the peers trading the rest;
 #   Ctrl-C gives the terminal back after the screen, and on a pipe or a file nothing is drawn;
 #   peers on two machines find each other through the tracker and trade pieces.

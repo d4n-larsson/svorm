@@ -2,9 +2,9 @@
 
 svorm (a swarm with vo in it) is peer-to-peer file sharing in the [vo](https://github.com/d4n-larsson/volang) language, in the style of
 BitTorrent. `make` cuts a file into pieces and writes a swarm file with their SHA-256 hashes. A tracker
-tells peers about each other. Peers download the pieces they lack from several peers at once (rarest
-first), check every piece against its hash, ban peers that send bad data, and keep serving once they
-have the whole file.
+tells peers about each other. Peers download the pieces they lack in 16 KiB blocks from several peers
+at once (rarest first, and from every peer that has them at the end), check every piece against its
+hash, ban peers that send bad data, and keep serving once they have the whole file.
 
 What it must do, wire protocol included, is in [src/vo.spec](src/vo.spec): one requirement per line,
 each proven by the tests that name it.
@@ -75,10 +75,11 @@ voke build        # build/svorm, rebuilt only when a source changes
 | `src/wire.vo` | frames and BITFIELDs |
 | `src/rarest.vo` | rarest-first piece choice |
 | `src/core.vo` | the peer protocol's rules, pure: frames in, actions out |
+| `src/requests.vo` | which blocks to ask each peer for, timeouts and the endgame |
 | `src/peer.vo` | the peer's TCP loop, disk and tracker announces |
 | `src/screen.vo` | the peer's live screen (drawn only on a terminal) |
 | `src/meter.vo` | bytes moved, speeds and the tracker's last answer, for the screen |
-| `src/state.vo` | the protocol's state: links, requests and the actions asked for |
+| `src/state.vo` | the protocol's state: links, requests, pieces being put together, actions |
 | `src/paint.vo`, `src/units.vo` | colored text cut to a width; sizes, times and percentages |
 | `src/store.vo` | where pieces live on disk |
 | `src/tracker.vo` | the tracker's HTTP routes |

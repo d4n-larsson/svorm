@@ -1,32 +1,21 @@
 # vo effects record: update with `vo effects --update`
 core.vo:address pure
-core.vo:asked_index pure
+core.vo:at pure
 core.vo:ban pure
-core.vo:close pure
 core.vo:complete pure
-core.vo:drop pure
-core.vo:find_link pure
 core.vo:fits pure
 core.vo:hello_from pure
 core.vo:known pure
 core.vo:offer pure
+core.vo:on_block pure
 core.vo:on_frame pure
 core.vo:on_hello pure
 core.vo:on_indexed pure
 core.vo:open_link pure
-core.vo:opened pure
-core.vo:piece_payload pure
-core.vo:release pure
 core.vo:sample pure
-core.vo:sent_kinds pure
-core.vo:test "a HAVE is requested; a late HELLO, a short PIECE or a stray one closes or bans" pure
-core.vo:test "a getter keeps 4 requests per link, checks pieces, announces them and bans a liar" pure
-core.vo:test "a piece that answers no request bans; a request for a piece we lack closes" pure
-core.vo:test "a seeder answers requests for the pieces it has, and closes on others" pure
-core.vo:test "after a BUSY a piece waits a second on that link; a silent link times out" pure
-core.vo:tick pure
+core.vo:test "HELLO then BITFIELD; a block nobody asked for bans its sender's address, not its port" pure
+core.vo:test "a seeder answers requests for the blocks it has, and closes on others" pure
 core.vo:well_formed pure
-core.vo:zero_hello pure
 main.vo:checked_name pure
 main.vo:checked_piece_size pure
 main.vo:file_size uses file.read
@@ -69,6 +58,7 @@ peer.vo:add_link uses net, serve("0.0.0.0:0")
 peer.vo:announce uses net, clock, serve("0.0.0.0:0")
 peer.vo:announce_body pure
 peer.vo:assemble uses file.read("data/"), file.write("data/"), file.delete("data/")
+peer.vo:block_frame uses file.read
 peer.vo:close_link pure
 peer.vo:dial uses net, serve("0.0.0.0:0")
 peer.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
@@ -76,7 +66,6 @@ peer.vo:next_frame uses net, serve("0.0.0.0:0")
 peer.vo:offer_from uses file.read
 peer.vo:parse_listing pure
 peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve("0.0.0.0:0")
-peer.vo:piece_frame uses file.read
 peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve("0.0.0.0:0")
 peer.vo:post_announce uses net, serve("0.0.0.0:0")
 peer.vo:read_piece uses file.read
@@ -88,6 +77,16 @@ rarest.vo:holders pure
 rarest.vo:pick pure
 rarest.vo:prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" pure
 rarest.vo:test "rarest first prefers the pieces fewest peers have, at random among them" pure
+requests.vo:answer pure
+requests.vo:next_block pure
+requests.vo:opened pure
+requests.vo:requests_to pure
+requests.vo:sample pure
+requests.vo:test "16 blocks wait per link; started pieces are finished first; a whole piece is checked and saved" pure
+requests.vo:test "a piece that does not match its hash bans every peer that sent a block of it" pure
+requests.vo:test "after a BUSY a piece waits a second; a link that keeps sending stays, a silent one times out" pure
+requests.vo:test "in the endgame the missing blocks are asked of every link; a late copy is dropped" pure
+requests.vo:tick pure
 screen.vo:bar pure
 screen.vo:draw uses console
 screen.vo:due pure
@@ -103,8 +102,16 @@ screen.vo:stop uses console
 screen.vo:test "one screen, exactly" pure
 screen.vo:test "the screen fills the terminal, never wider, and shows progress, speeds and peers" pure
 screen.vo:tracker_spans pure
+state.vo:asked_index pure
+state.vo:block_len pure
+state.vo:blocks_in pure
+state.vo:close pure
+state.vo:drop pure
 state.vo:falses pure
+state.vo:find_link pure
 state.vo:new_core pure
+state.vo:new_partial pure
+state.vo:release pure
 store.vo:assembly_path pure
 store.vo:file_path pure
 store.vo:lacking pure
@@ -121,10 +128,10 @@ tracker.vo:call uses clock, random
 tracker.vo:client_ip pure
 tracker.vo:entry pure
 tracker.vo:forget pure
-tracker.vo:from_ip pure
 tracker.vo:int_member pure
 tracker.vo:ip_of pure
 tracker.vo:is_hex_id pure
+tracker.vo:js pure
 tracker.vo:listing pure
 tracker.vo:live pure
 tracker.vo:new_tracker pure
@@ -140,6 +147,7 @@ units.vo:duration pure
 units.vo:human pure
 units.vo:percent pure
 units.vo:test "sizes and times read as people write them" pure
+wire.vo:block_frame pure
 wire.vo:decode pure
 wire.vo:encode pure
 wire.vo:from_bits pure

@@ -1,6 +1,7 @@
 import core;
 import manifest;
 import meter;
+import requests;
 import screen;
 import state;
 import std.bytes;
@@ -151,18 +152,20 @@ fn assemble(p: Peer) -> result[void] uses Disk {
     return ok();
 }
 
-# A PIECE frame of piece i from disk, or a BUSY when it cannot be read.
-fn piece_frame(p: Peer, i: int) -> bytes uses file.read {
-    var data: result[bytes] = read_piece(p.c, store.file_path(p.name), i);
+# A BLOCK frame of block b of piece i from disk, or a BUSY when it cannot be read.
+fn block_frame(p: Peer, i: int, b: int) -> bytes uses file.read {
+    let n = state.block_len(p.c, i, b);
+    var data = fs.read_at(store.file_path(p.name), i * p.c.piece_size + b * wire.block_size, n);
     if not p.assembled {
-        set data = fs.read_bytes(store.part_path(p.name, i));
+        set data = fs.read_at(store.part_path(p.name, i), b * wire.block_size, n);
     }
     match data {
-        case ok(b) {
-            return wire.encode(wire.piece, bytes.from_uint_be(i, 4) + b);
+        case ok(d) {
+            let at = bytes.from_uint_be(i, 4) + bytes.from_uint_be(b, 4);
+            return wire.encode(wire.block, at + d);
         }
         case err(_) {
-            return wire.index_frame(wire.busy, i);
+            return wire.block_frame(wire.busy, i, b);
         }
     }
 }
@@ -170,7 +173,7 @@ fn piece_frame(p: Peer, i: int) -> bytes uses file.read {
 # Lets the protocol ask for pieces and announces when it is time, then sleeps until a connection has
 # something to read or another is waiting (at most wait_ms) and handles those.
 fn step(p: Peer) -> result[void] uses clock, random, Disk, Net {
-    try perform(p, core.tick(p.c, now_ms(), random_int(0, 2147483647)));
+    try perform(p, requests.tick(p.c, now_ms(), random_int(0, 2147483647)));
     if not p.assembled and core.complete(p.c) {
         try assemble(p);
         set p.next_announce = 0;
@@ -228,10 +231,10 @@ fn poll(p: Peer, id: int) -> result[void] uses clock, Disk, Net {
         if not has(p.wires, id) {
             return ok();
         }
-        match next_frame(p.wires[id], p.c.piece_size) {
+        match next_frame(p.wires[id]) {
             case ok(f) {
-                if f.kind == wire.piece {
-                    meter.got(p.meter, id, len(f.payload) - 4);
+                if f.kind == wire.block {
+                    meter.got(p.meter, id, len(f.payload) - 8);
                 }
                 try perform(p, core.on_frame(p.c, id, f.kind, f.payload, now_ms()));
             }
@@ -247,11 +250,11 @@ fn poll(p: Peer, id: int) -> result[void] uses clock, Disk, Net {
 }
 
 # The next whole frame, err("wait") when it has not all come, or another err when the connection must close.
-fn next_frame(w: Wire, piece_size: int) -> result[wire.Frame] uses Net {
+fn next_frame(w: Wire) -> result[wire.Frame] uses Net {
     if w.want == 0 {
         let head = try map_err(tcp.read_exact(w.sock, 4, 1), wait_or_close);
         let n = bytes.to_uint_be(head, 0, 4);
-        if not wire.valid_length(n, piece_size) {
+        if not wire.valid_length(n) {
             return err("bad length");
         }
         set w.want = n;
@@ -277,8 +280,8 @@ fn perform(p: Peer, outs: list[state.Out]) -> result[void] uses Disk, Net {
                 try fs.write_bytes(store.part_path(p.name, s.piece), s.data);
             }
             case upload(u) {
-                let frame = piece_frame(p, u.piece);
-                meter.sent(p.meter, u.link, len(frame) - 9);
+                let frame = block_frame(p, u.piece, u.block);
+                meter.sent(p.meter, u.link, len(frame) - 13);
                 act(p, state.Out.send { link: u.link, data: frame });
             }
             case send(_), close(_) {
@@ -311,7 +314,7 @@ fn act(p: Peer, o: state.Out) uses Net {
 }
 
 fn close_link(p: Peer, id: int) {
-    core.drop(p.c, id);
+    state.drop(p.c, id);
     if has(p.wires, id) {
         tcp.close_conn(p.wires[id].sock);
         remove(p.wires, id);

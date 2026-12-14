@@ -4,8 +4,11 @@ export const hello = 0;
 export const bitfield = 1;
 export const have = 2;
 export const request = 3;
-export const piece = 4;
+export const block = 4;
 export const busy = 5;
+
+# A piece travels in blocks of this many bytes, the last block of a piece shorter when it must be.
+export const block_size = 16384;
 
 # One message: its kind and payload.
 export record Frame {
@@ -21,6 +24,11 @@ export fn encode(kind: int, payload: bytes) -> bytes {
 
 export fn index_frame(kind: int, i: int) -> bytes {
     return encode(kind, bytes.from_uint_be(i, 4));
+}
+
+# A REQUEST or BUSY for block b of piece i.
+export fn block_frame(kind: int, i: int, b: int) -> bytes {
+    return encode(kind, bytes.from_uint_be(i, 4) + bytes.from_uint_be(b, 4));
 }
 
 # The first frame in buf, if it is all there.
@@ -41,8 +49,8 @@ export fn decode(buf: bytes) -> result[Frame] {
 
 # Whether a frame length from the wire is allowed.
 @spec("wire/frames")
-export fn valid_length(n: int, piece_size: int) -> bool {
-    return n >= 1 and n <= 5 + piece_size;
+export fn valid_length(n: int) -> bool {
+    return n >= 1 and n <= 9 + block_size;
 }
 
 fn pow2(k: int) -> int {
@@ -78,7 +86,7 @@ export fn from_bits(b: bytes, n: int) -> list[bool] {
     return out;
 }
 
-# The right payload length of a kind for n pieces, -1 for any (PIECE: at least 4), -2 for an unknown kind.
+# The right payload length of a kind for n pieces, -1 for any (BLOCK: at least 9), -2 for an unknown kind.
 @spec("wire/frames")
 export fn payload_len(kind: int, n: int) -> int {
     match kind {
@@ -88,8 +96,11 @@ export fn payload_len(kind: int, n: int) -> int {
         case 1 {
             return (n + 7) / 8;
         }
-        case 2, 3, 5 {
+        case 2 {
             return 4;
+        }
+        case 3, 5 {
+            return 8;
         }
         case 4 {
             return -1;
@@ -145,11 +156,13 @@ test "bit order and frame lengths" {
         ])),
         [128, 64]
     );
-    expect_eq(bytes.to_ints(index_frame(request, 258)), [0, 0, 0, 5, 3, 0, 0, 1, 2]);
-    expect(valid_length(16389, 16384));
-    expect(not valid_length(16390, 16384));
-    expect(not valid_length(0, 16384));
-    expect(valid_length(1, 16384));
+    expect_eq(bytes.to_ints(index_frame(have, 258)), [0, 0, 0, 5, 2, 0, 0, 1, 2]);
+    expect_eq(bytes.to_ints(block_frame(request, 258, 3)), [0, 0, 0, 9, 3, 0, 0, 1, 2, 0, 0, 0, 3]);
+    expect(valid_length(16393));
+    expect(not valid_length(16394));
+    expect(not valid_length(0));
+    expect(valid_length(1));
+    expect_eq(payload_len(busy, 10), 8);
     expect_eq(decode(bytes.from_ints([0, 0, 0, 0])), err("empty frame"));
     expect_eq(payload_len(9, 10), -2);
     expect_eq(payload_len(1, 9), 2);

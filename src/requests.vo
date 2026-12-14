@@ -1,0 +1,251 @@
+# What a peer asks for: blocks of pieces, finishing the pieces it started before it starts others
+# (rarest first), and at the end the blocks still missing of every peer that has them.
+import core;
+import manifest;
+import rarest;
+import state;
+import std.bytes;
+import wire;
+
+# The most blocks waiting on one link: 256 KiB.
+export const max_asked = 16;
+
+record Pick {
+    piece: int;
+    block: int;
+}
+
+# Closes links that sent no block for timeout_ms while requests waited, then fills every open link up
+# to max_asked requests; r seeds the choice among equally rare pieces.
+@spec("peer/endgame", "peer/requests", "peer/timeouts")
+export fn tick(c: state.Core, now: int, r: int) -> list[state.Out] {
+    let outs = new list[state.Out];
+    for l in c.links {
+        if len(l.asked) > 0 and now - max(l.last_got, l.asked[0].sent) >= c.timeout_ms {
+            for o in state.close(c, l.id) {
+                push(outs, o);
+            }
+        }
+    }
+    if all(c.ours, fn(x) => x) {
+        return outs;
+    }
+    let open = filter(c.links, fn(l) => l.stage == 2);
+    let counts = rarest.holders(map(open, fn(l) => l.owned), c.n);
+    var endgame = true;
+    for i in 0..c.n {
+        if not c.ours[i] and not c.pending[i] {
+            set endgame = false;
+        }
+    }
+    var seed = r;
+    for l in open {
+        let skip = state.falses(c.n);
+        for i, until in l.blocked {
+            if until > now {
+                set skip[i] = true;
+            }
+        }
+        while len(l.asked) < max_asked {
+            set seed = (seed * 1103515245 + 12345) % 2147483648;
+            let q = next_block(c, l, skip, counts, seed / 65536, endgame);
+            if q.piece < 0 {
+                break;
+            }
+            let p = c.partial[q.piece];
+            set p.asked[q.block] = p.asked[q.block] + 1;
+            push(l.asked, new state.Req { piece: q.piece, block: q.block, sent: now });
+            push(
+                outs,
+                state.Out.send {
+                    link: l.id,
+                    data: wire.block_frame(wire.request, q.piece, q.block)
+                }
+            );
+        }
+    }
+    return outs;
+}
+
+# The next block to ask l for: one asked of nobody in a piece we started, else the first of a new piece
+# (rarest first), else in the endgame one we wait for elsewhere. -1 when there is none.
+fn next_block(
+    c: state.Core,
+    l: state.Link,
+    skip: list[bool],
+    counts: list[int],
+    r: int,
+    endgame: bool
+) -> Pick {
+    let started = keys(c.partial);
+    sort(started);
+    for i in started {
+        if l.owned[i] and not skip[i] {
+            let p = c.partial[i];
+            for b in 0..len(p.blocks) {
+                if p.from[b] == "" and p.asked[b] == 0 {
+                    return new Pick { piece: i, block: b };
+                }
+            }
+        }
+    }
+    let taken = slice(skip, 0, c.n);
+    for i, started_already in c.pending {
+        set taken[i] = taken[i] or started_already;
+    }
+    let i = rarest.pick(c.ours, l.owned, taken, counts, r);
+    if i >= 0 {
+        set c.pending[i] = true;
+        set c.partial[i] = state.new_partial(state.blocks_in(c, i));
+        return new Pick { piece: i, block: 0 };
+    }
+    if endgame {
+        for j in started {
+            if l.owned[j] and not skip[j] {
+                let p = c.partial[j];
+                for b in 0..len(p.blocks) {
+                    if p.from[b] == "" and state.asked_index(l, j, b) < 0 {
+                        return new Pick { piece: j, block: b };
+                    }
+                }
+            }
+        }
+    }
+    return new Pick { piece: -1, block: -1 };
+}
+
+fn sample(n: int) -> bytes {
+    let xs = new list[int];
+    for i in 0..n {
+        push(xs, (i * 31 + i / 7) % 256);
+    }
+    return bytes.from_ints(xs);
+}
+
+# A link from host:port that has the pieces in owned, opened.
+fn opened(c: state.Core, id: int, host: str, port: int, owned: list[bool]) {
+    let _ = core.open_link(c, id, host, 0);
+    let _ = core.on_frame(c, id, wire.hello, c.id + bytes.from_uint_be(port, 2), 0);
+    let _ = core.on_frame(c, id, wire.bitfield, wire.to_bits(owned), 0);
+}
+
+# The BLOCK frame's payload that answers request q with data.
+fn answer(c: state.Core, data: bytes, q: state.Req) -> bytes {
+    let from = q.piece * c.piece_size + q.block * wire.block_size;
+    let at = bytes.from_uint_be(q.piece, 4) + bytes.from_uint_be(q.block, 4);
+    return at + slice(data, from, from + state.block_len(c, q.piece, q.block));
+}
+
+fn requests_to(outs: list[state.Out], id: int) -> int {
+    var n = 0;
+    for o in outs {
+        match o {
+            case send(m) {
+                if m.link == id and m.data[4] == wire.request {
+                    set n = n + 1;
+                }
+            }
+            case close(_), save(_), upload(_) {
+            }
+        }
+    }
+    return n;
+}
+
+@spec("peer/requests", "peer/storage")
+test "16 blocks wait per link; started pieces are finished first; a whole piece is checked and saved" {
+    let data = sample(65536 * 10);
+    let c = state.new_core(manifest.build("f.bin", data, 65536), 5000, 1500);
+    let all_ten = [true, true, true, true, true, true, true, true, true, true];
+    opened(c, 1, "10.0.0.1", 7001, all_ten);
+    expect_eq(requests_to(tick(c, 10, 3), 1), max_asked);
+    expect_eq(len(keys(c.partial)), 4);
+    expect_eq(tick(c, 20, 4), []);
+    let first = slice(c.links[0].asked, 0, 4);
+    expect(all(first, fn(q) => q.piece == first[0].piece));
+    for q in slice(first, 0, 3) {
+        expect_eq(core.on_frame(c, 1, wire.block, answer(c, data, q), 30), []);
+    }
+    let i = first[0].piece;
+    let done = core.on_frame(c, 1, wire.block, answer(c, data, first[3]), 30);
+    expect_eq(done[0], state.Out.save { piece: i, data: slice(data, i * 65536, (i + 1) * 65536) });
+    expect_eq(len(done), 2);
+    expect(c.ours[i] and not c.pending[i] and not has(c.partial, i));
+    expect_eq(requests_to(tick(c, 40, 5), 1), 4);
+    opened(c, 2, "10.0.0.2", 7002, all_ten);
+    expect_eq(requests_to(tick(c, 50, 6), 2), max_asked);
+    for q in c.links[1].asked {
+        expect(state.asked_index(c.links[0], q.piece, q.block) < 0);
+    }
+    let started = slice(c.pending, 0, c.n);
+    state.drop(c, 1);
+    opened(c, 3, "10.0.0.3", 7003, all_ten);
+    expect_eq(requests_to(tick(c, 60, 7), 3), max_asked);
+    expect(all(c.links[1].asked, fn(q) => started[q.piece]));
+}
+
+@spec("peer/checking", "peer/requests")
+test "a piece that does not match its hash bans every peer that sent a block of it" {
+    let data = sample(32768);
+    let c = state.new_core(manifest.build("f.bin", data, 32768), 5000, 1500);
+    opened(c, 1, "10.0.0.1", 7001, [true]);
+    expect_eq(requests_to(tick(c, 0, 1), 1), 2);
+    let q = c.links[0].asked[0];
+    expect_eq(core.on_frame(c, 1, wire.block, answer(c, data, q), 0), []);
+    state.drop(c, 1);
+    opened(c, 2, "10.0.0.2", 7002, [true]);
+    expect_eq(requests_to(tick(c, 0, 1), 2), 1);
+    let lie = bytes.from_uint_be(0, 4) + bytes.from_uint_be(1, 4) + bytes.from_ints(map(
+        slice(bytes.to_ints(data), 0, 16384),
+        fn(x) => 0
+    ));
+    expect_eq(core.on_frame(c, 2, wire.block, lie, 0), [state.Out.close(2)]);
+    expect(has(c.banned, "10.0.0.1:7001") and has(c.banned, "10.0.0.2:7002"));
+    expect(not c.ours[0] and not c.pending[0] and len(keys(c.partial)) == 0);
+    opened(c, 3, "10.0.0.3", 7003, [true]);
+    expect_eq(requests_to(tick(c, 0, 1), 3), 2);
+}
+
+@spec("peer/requests", "peer/timeouts")
+test "after a BUSY a piece waits a second; a link that keeps sending stays, a silent one times out" {
+    let data = sample(16384 * 3);
+    let c = state.new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    opened(c, 1, "10.0.0.1", 7001, [true, true, true]);
+    expect_eq(requests_to(tick(c, 0, 1), 1), 3);
+    let busy = bytes.from_uint_be(0, 4) + bytes.from_uint_be(0, 4);
+    expect_eq(core.on_frame(c, 1, wire.busy, busy, 100), []);
+    let q = c.links[0].asked[0];
+    expect(q.piece != 0);
+    expect_eq(len(core.on_frame(c, 1, wire.block, answer(c, data, q), 1400)), 2);
+    expect_eq(tick(c, 1000, 1), []);
+    expect_eq(requests_to(tick(c, 1100, 1), 1), 1);
+    expect_eq(tick(c, 2899, 1), []);
+    expect_eq(tick(c, 2900, 1), [state.Out.close(1)]);
+    expect_eq(len(filter(c.ours, fn(x) => x)), 1);
+    expect(c.ours[q.piece]);
+    for i in keys(c.partial) {
+        expect(all(c.partial[i].asked, fn(n) => n == 0));
+    }
+}
+
+@spec("peer/endgame", "peer/requests")
+test "in the endgame the missing blocks are asked of every link; a late copy is dropped" {
+    let data = sample(32768 + 16384);
+    let c = state.new_core(manifest.build("f.bin", data, 32768), 5000, 1500);
+    opened(c, 1, "10.0.0.1", 7001, [true, true]);
+    opened(c, 2, "10.0.0.2", 7002, [true, false]);
+    let outs = tick(c, 0, 1);
+    expect_eq([requests_to(outs, 1), requests_to(outs, 2)], [3, 0]);
+    let later = tick(c, 1, 1);
+    expect_eq([requests_to(later, 1), requests_to(later, 2)], [0, 2]);
+    let a = c.links[0].asked;
+    let b = c.links[1].asked;
+    expect_eq(core.on_frame(c, 1, wire.block, answer(c, data, a[1]), 5), []);
+    expect_eq(len(core.on_frame(c, 2, wire.block, answer(c, data, b[1]), 5)), 3);
+    expect_eq(core.on_frame(c, 2, wire.block, answer(c, data, b[0]), 6), []);
+    expect_eq(core.on_frame(c, 1, wire.block, answer(c, data, a[2]), 6), []);
+    expect_eq(len(core.on_frame(c, 1, wire.block, answer(c, data, a[0]), 7)), 3);
+    expect_eq(c.ours, [true, true]);
+    expect_eq(len(keys(c.banned)), 0);
+    expect_eq(len(c.links), 2);
+}

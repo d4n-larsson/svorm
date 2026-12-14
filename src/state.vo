@@ -1,11 +1,13 @@
-# The peer protocol's state: the swarm, our pieces, the links and their requests, and the actions
-# the rules in core.vo ask for.
+# The peer protocol's state: the swarm, our pieces, the links and their requests, the pieces being
+# put together, and the actions the rules in core.vo and requests.vo ask for.
 import manifest;
 import std.bytes;
+import wire;
 
-# A request waiting for its answer.
+# A request for one block, waiting for its answer.
 export record Req {
     piece: int;
+    block: int;
     sent: int;
 }
 
@@ -20,11 +22,22 @@ export record Link {
     stage: int;
     owned: list[bool];
     asked: list[Req];
+    # When the last BLOCK came on this link.
+    last_got: int;
     # Piece -> the time until which it is not requested on this link again (after a BUSY).
     blocked: map[int, int];
 }
 
-# What the connections must do: send bytes, close, send a piece we have (read from disk), or store a
+# A piece being put together: its blocks so far (empty until they come), how many links each block is
+# asked of, and the address of the peer that sent each.
+export record Partial {
+    blocks: list[bytes];
+    got: int;
+    asked: list[int];
+    from: list[str];
+}
+
+# What the connections must do: send bytes, close, send a block we have (read from disk), or store a
 # checked piece before anything after it.
 export variant Out {
     send {
@@ -35,6 +48,7 @@ export variant Out {
     upload {
         link: int;
         piece: int;
+        block: int;
     }
     save {
         piece: int;
@@ -42,7 +56,8 @@ export variant Out {
     }
 }
 
-# A peer's state: the swarm, our pieces, the links, the bans by "IP:port".
+# A peer's state: the swarm, our pieces, the links, the bans by "IP:port", the pieces started (pending)
+# and their blocks so far.
 export record Core {
     n: int;
     size: int;
@@ -55,6 +70,7 @@ export record Core {
     links: list[Link];
     banned: map[str, bool];
     pending: list[bool];
+    partial: map[int, Partial];
 }
 
 export fn falses(n: int) -> list[bool] {
@@ -78,6 +94,78 @@ export fn new_core(m: manifest.Manifest, port: int, timeout_ms: int) -> Core {
         ours: falses(n),
         links: [],
         banned: new map[str, bool],
-        pending: falses(n)
+        pending: falses(n),
+        partial: new map[int, Partial]
     };
+}
+
+export fn new_partial(n: int) -> Partial {
+    let p = new Partial { blocks: [], got: 0, asked: [], from: [] };
+    for _ in 0..n {
+        push(p.blocks, bytes.from_text(""));
+        push(p.asked, 0);
+        push(p.from, "");
+    }
+    return p;
+}
+
+# How many blocks piece i has.
+export fn blocks_in(c: Core, i: int) -> int {
+    return (manifest.piece_len(c.size, c.piece_size, i) + wire.block_size - 1) / wire.block_size;
+}
+
+# The length of block b of piece i.
+export fn block_len(c: Core, i: int, b: int) -> int {
+    return min(wire.block_size, manifest.piece_len(c.size, c.piece_size, i) - b * wire.block_size);
+}
+
+export fn find_link(c: Core, id: int) -> int {
+    for k, l in c.links {
+        if l.id == id {
+            return k;
+        }
+    }
+    return -1;
+}
+
+# Where the request for block b of piece i is in l's requests, or -1.
+export fn asked_index(l: Link, i: int, b: int) -> int {
+    for k, q in l.asked {
+        if q.piece == i and q.block == b {
+            return k;
+        }
+    }
+    return -1;
+}
+
+# Takes back request r of link l: its block may be asked of another link.
+export fn release(c: Core, l: Link, r: int) {
+    let q = l.asked[r];
+    if has(c.partial, q.piece) {
+        let p = c.partial[q.piece];
+        set p.asked[q.block] = p.asked[q.block] - 1;
+    }
+    let rest = slice(l.asked, 0, r);
+    for x in slice(l.asked, r + 1, len(l.asked)) {
+        push(rest, x);
+    }
+    set l.asked = rest;
+}
+
+# Forgets a link that closed: its requests go back to the pool.
+export fn drop(c: Core, id: int) {
+    let k = find_link(c, id);
+    if k < 0 {
+        return;
+    }
+    let l = c.links[k];
+    while len(l.asked) > 0 {
+        release(c, l, 0);
+    }
+    set c.links = filter(c.links, fn(x) => x.id != id);
+}
+
+export fn close(c: Core, id: int) -> list[Out] {
+    drop(c, id);
+    return [Out.close(id)];
 }
