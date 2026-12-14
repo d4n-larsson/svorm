@@ -1,0 +1,95 @@
+# The protocol
+
+svorm has its own protocol, in the style of BitTorrent but not compatible with it: SHA-256 instead of
+SHA-1, JSON instead of bencode.
+
+## The swarm file
+
+A JSON object:
+
+| Field | Holds |
+|---|---|
+| `name` | the file's NAME |
+| `size` | its size in bytes, 1 or more |
+| `piece_size` | a power of two from 16384 to 1048576 |
+| `pieces` | the lowercase hex SHA-256 of each piece; piece *i* is `piece_size` bytes from `i * piece_size`, the last one shorter when the size is not a multiple |
+| `tracker` | the tracker URL |
+| `id` | the lowercase hex SHA-256 of the raw piece hashes in order |
+
+## The tracker
+
+HTTP on port 18480.
+
+### `POST /announce`
+
+```json
+{"swarm": "47fff4c1…a3c1", "port": 6881, "left": 7340032}
+```
+
+Records that the peer at the request's IP address and `port` shares `swarm` and lacks `left` bytes.
+`"stopped": true` removes it instead. The answer lists the other peers of the swarm, never the one
+announcing, 50 at random when there are more:
+
+```json
+{"interval_ms": 30000, "peers": [{"ip": "192.168.1.20", "port": 40221, "left": 0}]}
+```
+
+| Status | When |
+|---|---|
+| 200 | recorded |
+| 400 | the body is not a JSON object, or `swarm`, `port` or `left` is missing or of the wrong type, or `stopped` is not true or false |
+| 422 | `swarm` is not 64 lowercase hex digits, `port` is not 1 to 65535, or `left` is negative |
+| 429 | a new peer from an IP address that has 64 |
+| 503 | a new peer when the tracker knows 100000 |
+
+Errors are `application/problem+json`:
+
+```json
+{"type": "about:blank", "title": "Unprocessable Content", "status": 422, "detail": "swarm is not 64 lowercase hex digits"}
+```
+
+### `GET /swarms/ID`
+
+Every peer of the swarm, `{"peers": [...]}`, `[]` for an unknown one. `GET /health/live` answers 200;
+any other path is 404.
+
+## Between peers
+
+TCP, in frames: a 4-byte big-endian length *L*, then *L* bytes, the first the kind, the rest the payload.
+Indexes are 4-byte big-endian.
+
+| Kind | Name | Payload |
+|---|---|---|
+| 0 | HELLO | the swarm id (32 raw bytes), then the sender's listening port (2 bytes) |
+| 1 | BITFIELD | one bit per piece: bit `0x80 >> (i % 8)` of byte `i / 8` is set when the sender has piece *i*; spare bits 0 |
+| 2 | HAVE | a piece index |
+| 3 | REQUEST | a piece index and a block index |
+| 4 | BLOCK | a piece index, a block index, then the block's bytes |
+| 5 | BUSY | a piece index and a block index |
+| 6 | CHOKE | nothing |
+| 7 | UNCHOKE | nothing |
+
+Block *b* of a piece is its 16384 bytes from `b * 16384`; the last block of a piece is shorter when it
+must be. A frame is at most 9 + 16384 bytes long.
+
+### A connection
+
+1. The side that dials sends HELLO, then BITFIELD.
+2. The side that accepts reads that HELLO, which names the swarm, and answers with its own HELLO and
+   BITFIELD. A first frame that is not a HELLO of a swarm it shares, or no HELLO within the request
+   timeout, closes the connection.
+3. Both sides start choked: neither serves the other until it sends UNCHOKE.
+4. Then any order: HAVE when a piece is checked and saved, REQUEST for blocks of announced pieces
+   (only to a side that does not choke), BLOCK or BUSY in answer, CHOKE and UNCHOKE.
+
+### What closes a connection
+
+- a frame length of 0 or over 9 + 16384, an unknown kind, or a payload of the wrong length;
+- a HELLO or BITFIELD after the first two frames, or an index past the last piece;
+- a REQUEST for a piece the sender did not announce, or for a block past the piece's last.
+
+### What bans a peer
+
+A BLOCK that answers no request or has the wrong length, and a piece whose blocks do not match its
+hash, which bans every peer that sent a block of it. A banned peer, its IP address and listening port,
+is not dialed again, and is closed right after its HELLO when it connects.

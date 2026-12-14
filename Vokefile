@@ -5,3 +5,17 @@ rule svorm {
 }
 
 rule all { in = outputs("svorm") }
+
+# The documentation site: `voke build site` builds it into build/site (.github/workflows/pages.yml
+# publishes it). Its tools go in build/site-venv, used only for the site.
+rule site_tools {
+    in  = ["site/requirements.txt"]
+    out = ["build/site-venv/.ok"]
+    run = ["sh", "-c", "python3 -m venv build/site-venv && build/site-venv/bin/pip install -q -r site/requirements.txt && touch build/site-venv/.ok"]
+}
+
+rule site {
+    in  = glob("site/**/*") + outputs("site_tools")
+    out = ["build/site/index.html", "build/site/llms-full.txt"]
+    run = ["sh", "-c", "MKDOCS=build/site-venv/bin/mkdocs sh site/build.sh"]
+}

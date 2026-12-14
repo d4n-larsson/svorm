@@ -1,0 +1,6 @@
+# The documentation site's build dependencies, installed into build/site-venv by `make site`.
+# Used only to build the site, never by voke or its tests.
+mkdocs==1.6.1
+mkdocs-material==9.8.1
+pymdown-extensions==13.1
+pygments==2.21.0

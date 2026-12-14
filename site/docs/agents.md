@@ -1,0 +1,57 @@
+# For agents
+
+Everything a program needs to drive svorm, on one page. The whole site is also one text file,
+[llms-full.txt](https://d4n-larsson.github.io/svorm/llms-full.txt).
+
+## The loop
+
+```console
+$ svorm make NAME                         # data/NAME -> data/NAME.swarm; stdout: the swarm id
+$ svorm tracker &                         # port 18480, every interface
+$ svorm peer > /dev/null &                # every data/*.swarm; draws nothing when not a terminal
+$ test -f data/NAME && echo complete      # data/NAME exists only when whole and checked
+$ curl -s localhost:18480/swarms/ID       # {"peers": [{"ip", "port", "left"}...]}
+$ kill $!                                 # SIGTERM: the peer tells the tracker and stops
+```
+
+- **Decide by exit status.** 0 done or stopped by a signal, 1 an error (one line `error: ...` on
+  stderr), 2 a wrong command line (usage on stderr).
+- **Everything is in `data/`** of the directory a command runs in: `NAME`, `NAME.swarm`, and
+  `.NAME.parts/` while a file is incomplete. Run each peer of one machine in its own directory.
+- **Completion:** `data/NAME` appears only when every piece is in and checked; `left` in the tracker's
+  listing is 0 for a peer that has the whole file.
+- **Restarting is safe,** `kill -9` included: a piece is on disk before it is announced, and a peer
+  checks what it has at start.
+- **No output to parse while running:** the peer's screen is drawn only on a terminal. Use the tracker's
+  `GET /swarms/ID` and the files in `data/`.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `svorm make NAME [PIECE_SIZE]` | writes `data/NAME.swarm` for `data/NAME`, prints the id |
+| `svorm tracker` | the tracker, until SIGTERM |
+| `svorm peer [NAME...]` | shares the NAMEs, or every `data/*.swarm`, until SIGTERM |
+
+| Variable | For | Default |
+|---|---|---|
+| `SWARM_TRACKER` | `make`: tracker URL in the swarm file; use a network address across machines | `http://127.0.0.1:18480` |
+| `SWARM_PORT` | `peer`: listening port, for forwarding | free port |
+| `SWARM_REQUEST_TIMEOUT_MS` | `peer`: close a connection after this long with no block | `10000` |
+| `SWARM_ANNOUNCE_MS` | `tracker`: announce interval | `30000` |
+
+## Errors
+
+| stderr | Means |
+|---|---|
+| `error: cannot read data/NAME: no such file` | `make` without the file in `data/` |
+| `error: bad piece size: N (...)` | PIECE_SIZE is not a power of two from 16384 to 1048576 |
+| `error: no swarm files in data/` | `peer` with no NAME and no `data/*.swarm` |
+| `error: NAME is named twice` | the same NAME twice |
+| `error: A and B are the same swarm` | two swarm files with one id |
+| `error: NAME: swarm file: ...` | a swarm file that does not check out |
+| `error: cannot listen on port N: ...` | `SWARM_PORT` is in use |
+| `error: VARIABLE: ...` | a setting with a bad value |
+
+More: [Commands and settings](reference/commands.md), [The protocol](reference/protocol.md),
+[How it works](guide/how-it-works.md).

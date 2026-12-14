@@ -1,0 +1,75 @@
+# The documentation site. `voke build site` builds it into build/site; .github/workflows/pages.yml publishes it.
+site_name: svorm
+site_description: Peer-to-peer file sharing in the style of BitTorrent, written in vo.
+site_url: https://d4n-larsson.github.io/svorm/
+repo_url: https://github.com/d4n-larsson/svorm
+repo_name: d4n-larsson/svorm
+edit_uri: edit/main/site/docs/
+docs_dir: docs
+site_dir: ../build/site
+strict: true
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+theme:
+  name: material
+  font: false # no external fonts: IBM Plex Mono is served with the site
+  logo: assets/svorm.svg
+  favicon: assets/svorm.svg
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: custom
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.footer
+    - navigation.top
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+plugins:
+  - search
+
+markdown_extensions:
+  - toc:
+      permalink: true
+  - admonition
+  - attr_list
+  - tables
+  - pymdownx.highlight:
+      use_pygments: true
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.superfences
+  - pymdownx.blocks.tab:
+      alternate_style: true
+  - pymdownx.blocks.html
+
+extra:
+  generator: false
+
+extra_css:
+  - stylesheets/extra.css
+
+nav:
+  - Home: index.md
+  - For agents: agents.md
+  - Getting started:
+      - Installing: start/install.md
+      - A first swarm: start/first-swarm.md
+  - Guide:
+      - How it works: guide/how-it-works.md
+      - Across machines: guide/network.md
+  - Reference:
+      - Commands and settings: reference/commands.md
+      - The protocol: reference/protocol.md

@@ -9,6 +9,7 @@ at once (rarest first, and from every peer that has them at the end), check ever
 hash, ban peers that send bad data, and keep serving once they have the whole file. Each uploads to
 4 peers at a time: the 3 that send it the most, and one chosen at random (tit-for-tat).
 
+The documentation is at [d4n-larsson.github.io/svorm](https://d4n-larsson.github.io/svorm/).
 What it must do, wire protocol included, is in [src/vo.spec](src/vo.spec): one requirement per line,
 each proven by the tests that name it.
 
@@ -72,6 +73,7 @@ With [voke](https://github.com/d4n-larsson/voke):
 ```sh
 voke build        # build/svorm, rebuilt only when a source changes
 ./build/svorm peer NAME
+voke build site   # the documentation site in build/site (site/), with its tools in build/site-venv
 ```
 
 ## Layout
@@ -94,6 +96,7 @@ voke build        # build/svorm, rebuilt only when a source changes
 | `src/paint.vo`, `src/units.vo` | colored text cut to a width; sizes, times and percentages |
 | `src/store.vo` | where pieces live on disk |
 | `src/tracker.vo` | the tracker's HTTP routes |
+| `site/` | the documentation site (MkDocs), published by `.github/workflows/pages.yml` |
 
 ## Checks
 

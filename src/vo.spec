@@ -1,6 +1,6 @@
 # What svorm must do, one requirement per line. New behaviour starts here.
 # `vo spec status src/main.vo` runs the tests that name each requirement and says where it stands.
-cli The commands are `make NAME [PIECE_SIZE]`, `tracker` and `peer [NAME...]`. They touch only data/ in the directory they run in, the three settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
+cli The commands are `make NAME [PIECE_SIZE]`, `tracker` and `peer [NAME...]`. They touch only data/ in the directory they run in, the four settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
     uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve
 cli/usage Any other command, a `make` without NAME or extra arguments to `make` or `tracker` print a usage text containing `usage:` to stderr, exit status 2.
     pure
