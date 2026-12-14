@@ -1,6 +1,6 @@
 # Installing
 
-svorm is built from source with [vo](https://github.com/d4n-larsson/volang) 0.32 or later. It runs on
+svorm is built from source with [vo](https://github.com/d4n-larsson/volang) 0.33 or later. It runs on
 Linux.
 
 ## vo
@@ -9,7 +9,7 @@ Download vo from its [releases](https://github.com/d4n-larsson/volang/releases),
 `SHA256SUMS` and put it on your `PATH`:
 
 ```console
-$ gh release download v0.32.0 -R d4n-larsson/volang -p vo-linux-x86_64 -p SHA256SUMS
+$ gh release download v0.33.0 -R d4n-larsson/volang -p vo-linux-x86_64 -p SHA256SUMS
 $ sha256sum --check --ignore-missing SHA256SUMS
 vo-linux-x86_64: OK
 $ install -m 755 vo-linux-x86_64 ~/.local/bin/vo
