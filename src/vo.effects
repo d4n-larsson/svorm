@@ -1,4 +1,5 @@
 # vo effects record: update with `vo effects --update`
+core.vo:address pure
 core.vo:asked_index pure
 core.vo:ban pure
 core.vo:close pure
@@ -29,13 +30,14 @@ core.vo:zero_hello pure
 main.vo:checked_name pure
 main.vo:checked_piece_size pure
 main.vo:file_size uses file.read
-main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_REQUEST_TIMEOUT_MS"), serve("0", "18480")
+main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve("0.0.0.0:0", "0.0.0.0:18480")
 main.vo:make uses console, file.read, file.write
 main.vo:piece_size_arg pure
 main.vo:setting pure
 main.vo:test "commands, settings and piece sizes" pure
 main.vo:usage_ok pure
 manifest.vo:build pure
+manifest.vo:check_tracker pure
 manifest.vo:concat_all pure
 manifest.vo:encode pure
 manifest.vo:from_hashes pure
@@ -50,7 +52,6 @@ manifest.vo:test "a swarm file must match its name, size and id" pure
 manifest.vo:test "names and piece sizes" pure
 manifest.vo:test "piece hashes and tracker URLs" pure
 manifest.vo:test "the swarm file of a small file with a short last piece" pure
-manifest.vo:tracker_port pure
 manifest.vo:valid_name pure
 manifest.vo:valid_piece_size pure
 meter.vo:announced pure
@@ -62,26 +63,26 @@ meter.vo:test "speeds: every second, or at once while nothing moved" pure
 paint.vo:paint pure
 paint.vo:plain pure
 paint.vo:test "spans are cut at the width, wide characters whole" pure
-peer.vo:accept_one uses net("127.0.0.1"), serve("0")
-peer.vo:act uses net("127.0.0.1"), serve("0")
-peer.vo:add_link uses net("127.0.0.1"), serve("0")
-peer.vo:announce uses net("127.0.0.1"), clock, serve("0")
+peer.vo:accept_one uses net, serve("0.0.0.0:0")
+peer.vo:act uses net, serve("0.0.0.0:0")
+peer.vo:add_link uses net, serve("0.0.0.0:0")
+peer.vo:announce uses net, clock, serve("0.0.0.0:0")
 peer.vo:announce_body pure
 peer.vo:assemble uses file.read("data/"), file.write("data/"), file.delete("data/")
 peer.vo:close_link pure
-peer.vo:dial uses net("127.0.0.1"), serve("0")
+peer.vo:dial uses net, serve("0.0.0.0:0")
 peer.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
-peer.vo:next_frame uses net("127.0.0.1"), serve("0")
+peer.vo:next_frame uses net, serve("0.0.0.0:0")
 peer.vo:offer_from uses file.read
 peer.vo:parse_listing pure
-peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), serve("0")
+peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve("0.0.0.0:0")
 peer.vo:piece_frame uses file.read
-peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, serve("0")
-peer.vo:post_announce uses net("127.0.0.1"), serve("0")
+peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve("0.0.0.0:0")
+peer.vo:post_announce uses net, serve("0.0.0.0:0")
 peer.vo:read_piece uses file.read
-peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
-peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
-peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
+peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve("0.0.0.0:0")
+peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve("0.0.0.0:0")
+peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve("0.0.0.0:0")
 peer.vo:wait_or_close pure
 rarest.vo:holders pure
 rarest.vo:pick pure
@@ -111,21 +112,29 @@ store.vo:left pure
 store.vo:part_path pure
 store.vo:parts_dir pure
 store.vo:test "the bytes left count the short last piece; pieces live beside the file" pure
-tracker.vo:announce uses clock
+tracker.vo:admit pure
+tracker.vo:announce uses clock, random
+tracker.vo:answer pure
 tracker.vo:app pure
 tracker.vo:body_of pure
-tracker.vo:call uses clock
+tracker.vo:call uses clock, random
+tracker.vo:client_ip pure
 tracker.vo:entry pure
+tracker.vo:forget pure
+tracker.vo:from_ip pure
 tracker.vo:int_member pure
+tracker.vo:ip_of pure
 tracker.vo:is_hex_id pure
 tracker.vo:listing pure
 tracker.vo:live pure
 tracker.vo:new_tracker pure
+tracker.vo:others pure
 tracker.vo:peers_of pure
 tracker.vo:read_announce pure
 tracker.vo:swarm uses clock
-tracker.vo:test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock
-tracker.vo:test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock
+tracker.vo:test "peers are told apart by IP and port, at most 50 are listed, and the tracker has limits" pure
+tracker.vo:test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock, random
+tracker.vo:test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock, random
 tracker.vo:unfit pure
 units.vo:duration pure
 units.vo:human pure

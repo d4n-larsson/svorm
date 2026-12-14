@@ -35,16 +35,22 @@ fn find_link(c: state.Core, id: int) -> int {
     return -1;
 }
 
-# Whether a link to the peer listening on port is open, or the peer is banned.
-export fn known(c: state.Core, port: int) -> bool {
-    return has(c.banned, port) or port == c.port or any(c.links, fn(l) => l.port == port);
+export fn address(host: str, port: int) -> str {
+    return format("{}:{}", host, port);
 }
 
-# A new connection, dialed to port (or accepted: port 0): send HELLO and BITFIELD.
-@spec("peer/opening")
-export fn open_link(c: state.Core, id: int, port: int) -> list[state.Out] {
+# Whether a link to the peer listening at host and port is open, or the peer is banned.
+@spec("peer/addresses")
+export fn known(c: state.Core, host: str, port: int) -> bool {
+    return has(c.banned, address(host, port)) or any(c.links, fn(l) => l.host == host and l.port == port);
+}
+
+# A new connection, dialed to host and port (or accepted from host: port 0): send HELLO and BITFIELD.
+@spec("peer/addresses", "peer/opening")
+export fn open_link(c: state.Core, id: int, host: str, port: int) -> list[state.Out] {
     push(c.links, new state.Link {
         id: id,
+        host: host,
         port: port,
         stage: 0,
         owned: state.falses(c.n),
@@ -77,7 +83,7 @@ fn close(c: state.Core, id: int) -> list[state.Out] {
 
 fn ban(c: state.Core, l: state.Link) -> list[state.Out] {
     if l.port > 0 {
-        set c.banned[l.port] = true;
+        set c.banned[address(l.host, l.port)] = true;
     }
     return close(c, l.id);
 }
@@ -124,7 +130,7 @@ fn on_hello(c: state.Core, l: state.Link, kind: int, payload: bytes) -> list[sta
         return close(c, l.id);
     }
     let port = bytes.to_uint_be(payload, 32, 2);
-    if has(c.banned, port) {
+    if has(c.banned, address(l.host, port)) {
         return close(c, l.id);
     }
     set l.port = port;
@@ -265,7 +271,7 @@ fn zero_hello(port: int) -> bytes {
 }
 
 fn opened(c: state.Core, id: int, port: int, owned: list[bool]) {
-    let _ = open_link(c, id, 0);
+    let _ = open_link(c, id, "10.0.0.1", 0);
     let _ = on_frame(c, id, wire.hello, hello_from(c, port), 0);
     let _ = on_frame(c, id, wire.bitfield, wire.to_bits(owned), 0);
 }
@@ -274,11 +280,11 @@ fn piece_payload(data: bytes, i: int) -> bytes {
     return bytes.from_uint_be(i, 4) + slice(data, i * 16384, min(len(data), (i + 1) * 16384));
 }
 
-@spec("peer/checking", "peer/opening", "peer/requests", "peer/storage")
+@spec("peer/addresses", "peer/checking", "peer/opening", "peer/requests", "peer/storage")
 test "a getter keeps 4 requests per link, checks pieces, announces them and bans a liar" {
     let data = sample(16384 * 9 + 5);
     let c = state.new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
-    expect_eq(sent_kinds(open_link(c, 1, 7001), 1), [wire.hello, wire.bitfield]);
+    expect_eq(sent_kinds(open_link(c, 1, "10.0.0.1", 7001), 1), [wire.hello, wire.bitfield]);
     expect_eq(on_frame(c, 1, wire.hello, hello_from(c, 7001), 0), []);
     let everything = wire.to_bits([true, true, true, true, true, true, true, true, true, true]);
     expect_eq(on_frame(c, 1, wire.bitfield, everything, 0), []);
@@ -301,11 +307,14 @@ test "a getter keeps 4 requests per link, checks pieces, announces them and bans
     let j = c.links[0].asked[0].piece;
     let lie = bytes.from_uint_be(j, 4) + bytes.from_uint_be(0, 8) + slice(piece_payload(data, j), 12, 16388);
     expect_eq(on_frame(c, 1, wire.piece, lie, 50), [state.Out.close(1)]);
-    expect(has(c.banned, 7001));
-    expect(known(c, 7001));
+    expect(has(c.banned, "10.0.0.1:7001"));
+    expect(known(c, "10.0.0.1", 7001));
+    expect(not known(c, "10.0.0.2", 7001));
     expect_eq(c.pending, [false, false, false, false, false, false, false, false, false, false]);
-    let _ = open_link(c, 2, 0);
+    let _ = open_link(c, 2, "10.0.0.1", 0);
     expect_eq(on_frame(c, 2, wire.hello, hello_from(c, 7001), 60), [state.Out.close(2)]);
+    let _ = open_link(c, 3, "10.0.0.2", 0);
+    expect_eq(on_frame(c, 3, wire.hello, hello_from(c, 7001), 60), []);
 }
 
 @spec("peer/checking", "peer/opening", "peer/serving")
@@ -314,17 +323,17 @@ test "a piece that answers no request bans; a request for a piece we lack closes
     let c = state.new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
     opened(c, 1, 7002, [true, true, true]);
     expect_eq(on_frame(c, 1, wire.piece, piece_payload(data, 2), 5), [state.Out.close(1)]);
-    expect(has(c.banned, 7002));
+    expect(has(c.banned, "10.0.0.1:7002"));
     opened(c, 2, 7003, [false, false, false]);
     expect_eq(on_frame(c, 2, wire.request, bytes.from_uint_be(1, 4), 5), [state.Out.close(2)]);
-    let _ = open_link(c, 3, 0);
+    let _ = open_link(c, 3, "10.0.0.1", 0);
     expect_eq(on_frame(c, 3, wire.request, bytes.from_uint_be(0, 4), 5), [state.Out.close(3)]);
-    let _ = open_link(c, 4, 0);
+    let _ = open_link(c, 4, "10.0.0.1", 0);
     expect_eq(on_frame(c, 4, wire.hello, zero_hello(7004), 5), [state.Out.close(4)]);
     expect_eq(len(c.links), 0);
 }
 
-@spec("peer/opening", "peer/serving")
+@spec("peer/addresses", "peer/opening", "peer/serving")
 test "a seeder answers requests for the pieces it has, and closes on others" {
     let data = sample(16384 * 2 + 10);
     let c = state.new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
@@ -334,11 +343,11 @@ test "a seeder answers requests for the pieces it has, and closes on others" {
     expect(not offer(c, 0, slice(data, 0, 100)));
     expect(complete(c));
     let ours = state.Out.send { link: 1, data: wire.encode(wire.hello, hello_from(c, 5000)) };
-    expect_eq(open_link(c, 1, 0)[0], ours);
+    expect_eq(open_link(c, 1, "10.0.0.1", 0)[0], ours);
     let _ = on_frame(c, 1, wire.hello, hello_from(c, 7005), 0);
-    expect(known(c, 7005));
-    expect(known(c, 5000));
-    expect(not known(c, 7006));
+    expect(known(c, "10.0.0.1", 7005));
+    expect(not known(c, "10.0.0.2", 7005));
+    expect(not known(c, "10.0.0.1", 7006));
     let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([false, false, false]), 0);
     let answer = on_frame(c, 1, wire.request, bytes.from_uint_be(2, 4), 1);
     expect_eq(answer, [state.Out.upload { link: 1, piece: 2 }]);
@@ -354,23 +363,23 @@ test "a HAVE is requested; a late HELLO, a short PIECE or a stray one closes or 
     expect_eq(on_frame(c, 1, wire.have, bytes.from_uint_be(1, 4), 0), []);
     expect_eq(tick(c, 0, 1), [state.Out.send { link: 1, data: wire.index_frame(wire.request, 1) }]);
     expect_eq(on_frame(c, 1, wire.hello, zero_hello(0), 0), [state.Out.close(1)]);
-    expect(not has(c.banned, 7001));
+    expect(not has(c.banned, "10.0.0.1:7001"));
     opened(c, 2, 7002, [false, false, false]);
     expect_eq(on_frame(c, 2, wire.bitfield, wire.to_bits([true, true, true]), 0), [
         state.Out.close(2)
     ]);
     opened(c, 3, 7003, [false, false, false]);
     expect_eq(on_frame(c, 3, wire.piece, bytes.from_uint_be(0, 3), 0), [state.Out.close(3)]);
-    expect(not has(c.banned, 7003));
+    expect(not has(c.banned, "10.0.0.1:7003"));
     opened(c, 4, 7004, [false, false, false]);
     expect_eq(on_frame(c, 4, wire.piece, bytes.from_uint_be(0, 4), 0), [state.Out.close(4)]);
-    expect(has(c.banned, 7004));
+    expect(has(c.banned, "10.0.0.1:7004"));
     opened(c, 5, 1, [false, false, false]);
     expect_eq(on_frame(c, 5, wire.piece, piece_payload(data, 0), 0), [state.Out.close(5)]);
-    expect(has(c.banned, 1));
+    expect(has(c.banned, "10.0.0.1:1"));
     opened(c, 6, 0, [false, false, false]);
     expect_eq(on_frame(c, 6, wire.piece, piece_payload(data, 0), 0), [state.Out.close(6)]);
-    expect(not has(c.banned, 0));
+    expect(not has(c.banned, "10.0.0.1:0"));
 }
 
 @spec("peer/requests", "peer/timeouts")

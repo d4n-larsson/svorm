@@ -4,18 +4,28 @@ import std.json;
 import std.time;
 import std.web;
 
+export const max_listed = 50;
+export const max_peers = 100000;
+export const max_per_ip = 64;
+
 export record Seen {
+    ip: str;
+    port: int;
     left: int;
     at: int;
 }
 
-# The tracker's memory: for each swarm id, its peers by port.
+# The tracker's memory: for each swarm id, its peers by "IP:port", and how many peers it knows in all
+# and from each IP.
 export record Tracker {
     interval_ms: int;
-    swarms: map[str, map[int, Seen]];
+    swarms: map[str, map[str, Seen]];
+    total: int;
+    per_ip: map[str, int];
 }
 
 export record PeerInfo {
+    ip: str;
     port: int;
     left: int;
 }
@@ -37,15 +47,27 @@ record Announce {
 }
 
 export fn new_tracker(interval_ms: int) -> Tracker {
-    return new Tracker { interval_ms: interval_ms, swarms: new map[str, map[int, Seen]] };
+    return new Tracker {
+        interval_ms: interval_ms,
+        swarms: new map[str, map[str, Seen]],
+        total: 0,
+        per_ip: new map[str, int]
+    };
 }
 
-export fn app() -> web.App[Tracker, uses clock] {
+export fn app() -> web.App[Tracker, uses clock, random] {
     return web.web_app([
         web.on_request("POST", "/announce", announce),
         web.on_request("GET", "/swarms/{id}", swarm),
         web.on_request("GET", "/health/live", live)
     ]);
+}
+
+# The IP address a request came from.
+# ponytail: vo's http.Request does not carry the client's address yet, so every peer is 127.0.0.1 and
+# svorm works on one machine only; read it from the request once vo has it (asked for as req.peer).
+fn client_ip(req: http.Request) -> str {
+    return "127.0.0.1";
 }
 
 fn live(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response] {
@@ -117,55 +139,114 @@ fn unfit(a: Announce) -> str {
     return "";
 }
 
+fn forget(t: Tracker, peers: map[str, Seen], key: str) {
+    if has(peers, key) {
+        let ip = peers[key].ip;
+        set t.per_ip[ip] = t.per_ip[ip] - 1;
+        if t.per_ip[ip] == 0 {
+            remove(t.per_ip, ip);
+        }
+        set t.total = t.total - 1;
+        remove(peers, key);
+    }
+}
+
 # The swarm's peers, forgetting those silent for 3 intervals.
 @spec("tracker/expiry")
-fn peers_of(t: Tracker, id: str, now: int) -> map[int, Seen] {
+fn peers_of(t: Tracker, id: str, now: int) -> map[str, Seen] {
     if not has(t.swarms, id) {
-        set t.swarms[id] = new map[int, Seen];
+        set t.swarms[id] = new map[str, Seen];
     }
     let peers = t.swarms[id];
-    for port, s in peers {
+    for key, s in peers {
         if now - s.at > 3 * t.interval_ms {
-            remove(peers, port);
+            forget(t, peers, key);
         }
     }
     return peers;
 }
 
-fn listing(peers: map[int, Seen], except: int) -> list[PeerInfo] {
-    let ports = filter(keys(peers), fn(p) => p != except);
-    sort(ports);
-    return map(ports, fn(p) => new PeerInfo { port: p, left: peers[p].left });
+# Whether a new peer from ip fits, or the status that refuses it; at the limit the silent peers of every
+# swarm are forgotten first.
+@spec("tracker/limits")
+fn admit(t: Tracker, ip: str, now: int) -> int {
+    if get_or(t.per_ip, ip, 0) >= max_per_ip {
+        return 429;
+    }
+    if t.total >= max_peers {
+        for id in keys(t.swarms) {
+            if len(peers_of(t, id, now)) == 0 {
+                remove(t.swarms, id);
+            }
+        }
+    }
+    if t.total >= max_peers {
+        return 503;
+    }
+    return 200;
 }
 
+# The peers of a swarm but one, by address; max_listed of them, picked with seed, when there are more.
 @spec("tracker/announce")
-fn announce(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response]
-    uses clock {
-    match read_announce(req.body) {
+fn listing(peers: map[str, Seen], except: str, seed: int) -> list[PeerInfo] {
+    let ks = filter(keys(peers), fn(k) => k != except);
+    sort(ks);
+    var r = seed;
+    for i in 0..min(max_listed, len(ks)) {
+        set r = (r * 1103515245 + 12345) % 2147483648;
+        let j = i + r / 65536 % (len(ks) - i);
+        let k = ks[i];
+        set ks[i] = ks[j];
+        set ks[j] = k;
+    }
+    return map(
+        slice(ks, 0, min(max_listed, len(ks))),
+        fn(k) => new PeerInfo { ip: peers[k].ip, port: peers[k].port, left: peers[k].left }
+    );
+}
+
+# The answer to an announce from ip at time now.
+@spec("tracker/announce", "tracker/limits")
+fn answer(t: Tracker, ip: str, body: str, now: int, seed: int) -> http.Response {
+    match read_announce(body) {
         case ok(a) {
             let why = unfit(a);
             if why != "" {
-                return ok(web.problem_reply(422, why));
+                return web.problem_reply(422, why);
             }
-            let peers = peers_of(t, a.swarm, now_ms());
+            let peers = peers_of(t, a.swarm, now);
+            let key = format("{}:{}", ip, a.port);
             if a.stopped {
-                remove(peers, a.port);
-                return ok(web.json_reply(200, new AnnounceReply {
+                forget(t, peers, key);
+                return web.json_reply(200, new AnnounceReply {
                     interval_ms: t.interval_ms,
                     peers: []
-                }));
+                });
             }
-            set peers[a.port] = new Seen { left: a.left, at: now_ms() };
+            if not has(peers, key) {
+                let status = admit(t, ip, now);
+                if status != 200 {
+                    return web.problem_reply(status, "the tracker holds too many peers");
+                }
+                set t.total = t.total + 1;
+                set t.per_ip[ip] = get_or(t.per_ip, ip, 0) + 1;
+            }
+            set peers[key] = new Seen { ip: ip, port: a.port, left: a.left, at: now };
             let reply = new AnnounceReply {
                 interval_ms: t.interval_ms,
-                peers: listing(peers, a.port)
+                peers: listing(peers, key, seed)
             };
-            return ok(web.json_reply(200, reply));
+            return web.json_reply(200, reply);
         }
         case err(why) {
-            return ok(web.problem_reply(400, why));
+            return web.problem_reply(400, why);
         }
     }
+}
+
+fn announce(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response]
+    uses clock, random {
+    return ok(answer(t, client_ip(req), req.body, now_ms(), random_int(0, 2147483647)));
 }
 
 @spec("tracker/swarms")
@@ -174,15 +255,26 @@ fn swarm(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Resp
     if not has(t.swarms, id) {
         return ok(web.json_reply(200, new SwarmReply { peers: [] }));
     }
-    return ok(web.json_reply(200, new SwarmReply { peers: listing(peers_of(t, id, now_ms()), 0) }));
+    let peers = peers_of(t, id, now_ms());
+    let ks = keys(peers);
+    sort(ks);
+    let all_of = map(
+        ks,
+        fn(k) => new PeerInfo { ip: peers[k].ip, port: peers[k].port, left: peers[k].left }
+    );
+    return ok(web.json_reply(200, new SwarmReply { peers: all_of }));
 }
 
 const sid = "b6d81b360a5672d80c27430f39153e2c4a2c1d2e3f4a5b6c7d8e9f0a1b2c3d4e";
 const other = "0000000000000000000000000000000000000000000000000000000000000001";
 
-fn call(t: Tracker, method: str, path: str, body: str) -> http.BytesResponse uses clock {
+fn call(t: Tracker, method: str, path: str, body: str) -> http.BytesResponse uses clock, random {
     let req = web.bytes_request(web.request(method, path, ""), bytes.from_text(body));
     return web.handle_bytes(app(), t, req);
+}
+
+fn js(s: str) -> json.Json {
+    return value_or(json.parse_json(s), json.Json.null);
 }
 
 fn body_of(r: http.BytesResponse) -> json.Json {
@@ -194,12 +286,12 @@ fn entry(port: int, left: int) -> str {
 }
 
 @spec("tracker/invalid", "tracker/swarms")
-test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock {
+test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock, random {
     let t = new_tracker(500);
     for body in [
         "{",
         "[1, 2]",
-        "{\"port\": 1, \"left\": 0}",
+        "{\"ip\": \"127.0.0.1\", \"port\": 1, \"left\": 0}",
         "{\"swarm\": \"" + sid + "\", \"left\": 0}",
         "{\"swarm\": \"" + sid + "\", \"port\": 1}",
         "{\"swarm\": \"" + sid + "\", \"port\": \"1\", \"left\": 0}",
@@ -220,11 +312,8 @@ test "the tracker answers 400 to a malformed announce and 422 to bad values" use
     expect_eq(call(t, "POST", "/announce", entry(65535, 2)).status, 200);
     let listed = call(t, "GET", "/swarms/" + sid, "");
     expect_eq(listed.status, 200);
-    expect_eq(body_of(listed), value_or(
-        json.parse_json(
-            "{\"peers\": [{\"port\": 1, \"left\": 0}, {\"port\": 65535, \"left\": 2}]}"
-        ),
-        json.Json.null
+    expect_eq(body_of(listed), js(
+        "{\"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 1, \"left\": 0}, {\"ip\": \"127.0.0.1\", \"port\": 65535, \"left\": 2}]}"
     ));
     expect_eq(call(t, "GET", "/swarms/" + other, "").status, 200);
     expect_eq(call(t, "GET", "/nothing", "").status, 404);
@@ -232,67 +321,100 @@ test "the tracker answers 400 to a malformed announce and 422 to bad values" use
 }
 
 @spec("tracker", "tracker/announce", "tracker/expiry", "tracker/swarms")
-test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock {
+test "the tracker lists the other peers of a swarm by port and forgets the silent"
+    uses clock, random {
     let t = new_tracker(500);
     let first = call(t, "POST", "/announce", entry(18482, 100));
     expect_eq(first.status, 200);
-    expect_eq(body_of(first), value_or(
-        json.parse_json("{\"interval_ms\": 500, \"peers\": []}"),
-        json.Json.null
-    ));
+    expect_eq(body_of(first), js("{\"interval_ms\": 500, \"peers\": []}"));
     let _ = call(t, "POST", "/announce", format(
         "{{\"swarm\": \"{}\", \"port\": 9, \"left\": 5}}",
         other
     ));
     let _ = call(t, "POST", "/announce", entry(18481, 0));
     let third = call(t, "POST", "/announce", entry(18483, 7));
-    expect_eq(body_of(third), value_or(
-        json.parse_json(
-            "{\"interval_ms\": 500, \"peers\": [{\"port\": 18481, \"left\": 0}, {\"port\": 18482, \"left\": 100}]}"
-        ),
-        json.Json.null
+    expect_eq(body_of(third), js(
+        "{\"interval_ms\": 500, \"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 18481, \"left\": 0}, {\"ip\": \"127.0.0.1\", \"port\": 18482, \"left\": 100}]}"
     ));
-    let all_peers = "{\"peers\": [{\"port\": 18481, \"left\": 0}, {\"port\": 18482, \"left\": 100}, {\"port\": 18483, \"left\": 7}]}";
-    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), value_or(
-        json.parse_json(all_peers),
-        json.Json.null
-    ));
+    let all_peers = "{\"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 18481, \"left\": 0}, {\"ip\": \"127.0.0.1\", \"port\": 18482, \"left\": 100}, {\"ip\": \"127.0.0.1\", \"port\": 18483, \"left\": 7}]}";
+    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), js(all_peers));
     let gone = call(t, "POST", "/announce", format(
         "{{\"swarm\": \"{}\", \"port\": 18483, \"left\": 7, \"stopped\": true}}",
         sid
     ));
     expect_eq(gone.status, 200);
-    expect_eq(body_of(gone), value_or(
-        json.parse_json("{\"interval_ms\": 500, \"peers\": []}"),
-        json.Json.null
-    ));
+    expect_eq(body_of(gone), js("{\"interval_ms\": 500, \"peers\": []}"));
     time.sleep(1000);
     let _ = call(t, "POST", "/announce", entry(18481, 0));
-    let two = "{\"peers\": [{\"port\": 18481, \"left\": 0}, {\"port\": 18482, \"left\": 100}]}";
-    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), value_or(
-        json.parse_json(two),
-        json.Json.null
-    ));
+    let two = "{\"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 18481, \"left\": 0}, {\"ip\": \"127.0.0.1\", \"port\": 18482, \"left\": 100}]}";
+    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), js(two));
     time.sleep(600);
-    let one = "{\"peers\": [{\"port\": 18481, \"left\": 0}]}";
-    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), value_or(
-        json.parse_json(one),
-        json.Json.null
-    ));
-    expect_eq(body_of(call(t, "GET", "/swarms/" + other, "")), value_or(
-        json.parse_json("{\"peers\": []}"),
-        json.Json.null
-    ));
+    let one = "{\"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 18481, \"left\": 0}]}";
+    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), js(one));
+    expect_eq(body_of(call(t, "GET", "/swarms/" + other, "")), js("{\"peers\": []}"));
     time.sleep(1600);
-    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), value_or(
-        json.parse_json("{\"peers\": []}"),
+    expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), js("{\"peers\": []}"));
+    expect_eq(body_of(call(t, "GET", "/swarms/" + upper(sid), "")), js("{\"peers\": []}"));
+    let _ = answer(t, "10.0.0.9", entry(7, 0), 100, 1);
+    expect(has(peers_of(t, sid, 1600), "10.0.0.9:7"));
+    expect(not has(peers_of(t, sid, 1601), "10.0.0.9:7"));
+    expect_eq(t.total, 0);
+}
+
+fn others(r: http.Response) -> list[PeerInfo] {
+    let reply: result[AnnounceReply] = json.from_json(value_or(
+        json.parse_json(r.body),
         json.Json.null
     ));
-    expect_eq(body_of(call(t, "GET", "/swarms/" + upper(sid), "")), value_or(
-        json.parse_json("{\"peers\": []}"),
-        json.Json.null
-    ));
-    set peers_of(t, sid, 0)[7] = new Seen { left: 0, at: 100 };
-    expect(has(peers_of(t, sid, 1600), 7));
-    expect(not has(peers_of(t, sid, 1601), 7));
+    match reply {
+        case ok(a) {
+            return a.peers;
+        }
+        case err(_) {
+            return [];
+        }
+    }
+}
+
+fn ip_of(i: int) -> str {
+    return format("10.0.{}.{}", i / 256, i % 256);
+}
+
+@spec("tracker/announce", "tracker/limits")
+test "peers are told apart by IP and port, at most 50 are listed, and the tracker has limits" {
+    let t = new_tracker(500);
+    let _ = answer(t, "10.0.0.1", entry(6881, 0), 0, 1);
+    expect_eq(others(answer(t, "10.0.0.2", entry(6881, 5), 0, 1)), [
+        new PeerInfo { ip: "10.0.0.1", port: 6881, left: 0 }
+    ]);
+    for i in 3..70 {
+        let _ = answer(t, ip_of(i), entry(6881, i), 0, 1);
+    }
+    let some = others(answer(t, "10.0.0.1", entry(6881, 0), 0, 1));
+    expect_eq(len(some), max_listed);
+    expect(not any(some, fn(e) => e.ip == "10.0.0.1"));
+    let keyed = map(some, fn(e) => e.ip);
+    sort(keyed);
+    for k in 1..max_listed {
+        expect(keyed[k - 1] != keyed[k]);
+    }
+    expect(others(answer(t, "10.0.0.1", entry(6881, 0), 0, 2)) != some);
+    expect_eq(t.total, 69);
+    for port in 1..max_per_ip {
+        expect_eq(answer(t, "10.0.0.1", entry(port, 0), 0, 1).status, 200);
+    }
+    expect_eq(answer(t, "10.0.0.1", entry(9999, 0), 0, 1).status, 429);
+    expect_eq(answer(t, "10.0.0.1", entry(6881, 0), 0, 1).status, 200);
+    let _ = answer(
+        t,
+        "10.0.0.1",
+        format("{{\"swarm\": \"{}\", \"port\": 1, \"left\": 0, \"stopped\": true}}", sid),
+        0,
+        1
+    );
+    expect_eq(answer(t, "10.0.0.1", entry(9999, 0), 0, 1).status, 200);
+    set t.total = max_peers;
+    expect_eq(answer(t, "10.9.9.9", entry(1, 0), 1000, 1).status, 503);
+    expect_eq(answer(t, "10.9.9.9", entry(1, 0), 1501, 1).status, 200);
+    expect_eq(t.total, max_peers - 132 + 1);
 }

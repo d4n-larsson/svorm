@@ -15,7 +15,7 @@ Every command works in the current directory's `data/`.
 
 ```sh
 vo run src/main.vo -- make NAME [PIECE_SIZE]   # data/NAME -> data/NAME.swarm, prints the swarm id
-vo run src/main.vo -- tracker                  # HTTP tracker on 127.0.0.1:18480
+vo run src/main.vo -- tracker                  # HTTP tracker on port 18480, every interface
 vo run src/main.vo -- peer NAME                # share data/NAME using data/NAME.swarm
 ```
 
@@ -25,13 +25,25 @@ tracker's last answer, and each connection with how much of the file it has and 
 Ctrl-C stops the peer and gives the terminal back. With output going to a file or a pipe it prints
 nothing, as before.
 
-`PIECE_SIZE` is a power of two from 16384 to 1048576 (default 262144). Two settings come from the
-environment:
+`PIECE_SIZE` is a power of two from 16384 to 1048576 (default 262144). Three settings come from
+the environment:
 
 | Variable | Used by | Default |
 |---|---|---|
 | `SWARM_ANNOUNCE_MS` | tracker: how often peers announce | `30000` |
 | `SWARM_REQUEST_TIMEOUT_MS` | peer: how long a request may wait | `10000` |
+| `SWARM_TRACKER` | make: the tracker URL written in the swarm file (`http(s)://HOST[:PORT][/PATH]`) | `http://127.0.0.1:18480` |
+
+### On a network
+
+The tracker listens on port 18480 and each peer on a free port, both on every network interface.
+The tracker lists peers by IP and port, at most 50 at a time, and holds at most 100000 peers, 64 per
+IP. To share across machines, run `make` with `SWARM_TRACKER` set to an address the other machines
+can reach, for example `SWARM_TRACKER=http://192.168.1.10:18480`.
+
+**Not yet across machines:** the tracker has to see each peer's IP address. vo's HTTP server doesn't
+pass the client's address to handlers yet, so every peer is 127.0.0.1 to the tracker
+(`client_ip` in `src/tracker.vo`). Until vo supports it, svorm works on one machine only.
 
 ### Example
 

@@ -12,7 +12,9 @@ export record Req {
 # One connection, as the protocol sees it.
 export record Link {
     id: int;
-    # The peer's listening port: the one dialed, or the one in its HELLO; 0 while unknown.
+    # The peer's IP and listening port: the ones dialed, or where it connects from and the port in its
+    # HELLO; port 0 while unknown.
+    host: str;
     port: int;
     # 0: waiting for the HELLO, 1: for the BITFIELD, 2: open.
     stage: int;
@@ -40,7 +42,7 @@ export variant Out {
     }
 }
 
-# A peer's state: the swarm, our pieces, the links, the bans.
+# A peer's state: the swarm, our pieces, the links, the bans by "IP:port".
 export record Core {
     n: int;
     size: int;
@@ -51,7 +53,7 @@ export record Core {
     timeout_ms: int;
     ours: list[bool];
     links: list[Link];
-    banned: map[int, bool];
+    banned: map[str, bool];
     pending: list[bool];
 }
 
@@ -75,7 +77,7 @@ export fn new_core(m: manifest.Manifest, port: int, timeout_ms: int) -> Core {
         timeout_ms: timeout_ms,
         ours: falses(n),
         links: [],
-        banned: new map[int, bool],
+        banned: new map[str, bool],
         pending: falses(n)
     };
 }

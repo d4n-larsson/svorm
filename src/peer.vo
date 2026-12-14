@@ -8,10 +8,11 @@ import std.fs;
 import std.http;
 import std.json;
 import std.tcp;
+import std.text;
 import store;
 import wire;
 
-export effects Net = net("127.0.0.1"), serve("0");
+export effects Net = net, serve("0.0.0.0:0");
 export effects Disk = file.read("data/"), file.write("data/"), file.delete("data/");
 
 # What a peer process needs: the checked swarm file and the request timeout.
@@ -23,6 +24,7 @@ export record Settings {
 # The longest a step waits for something to read or accept, so that timeouts, requests after a BUSY
 # and announces are never late by more.
 const wait_ms = 100;
+const dial_ms = 500;
 
 # A connection and the length of the frame body it waits for (0: a frame header).
 record Wire {
@@ -41,9 +43,13 @@ record Peer {
     interval_ms: int;
     assembled: bool;
     meter: meter.Meter;
+    # The peers of the last announce not dialed yet: one is dialed each step, as a peer that does not
+    # answer holds the step for up to dial_ms.
+    to_dial: list[Entry];
 }
 
 record Entry {
+    ip: str;
     port: int;
     left: int;
 }
@@ -55,7 +61,7 @@ record Listing {
 
 # Runs the peer until SIGTERM or Ctrl-C, then tells the tracker it leaves.
 export fn run(st: Settings) -> result[void] uses console, clock, random, Disk, Net {
-    let l = try map_err(tcp.listen("0"), tcp.tcp_error_text);
+    let l = try map_err(tcp.listen("0.0.0.0:0"), tcp.tcp_error_text);
     let c = state.new_core(st.m, l.port, st.timeout_ms);
     let p = new Peer {
         c: c,
@@ -67,7 +73,8 @@ export fn run(st: Settings) -> result[void] uses console, clock, random, Disk, N
         next_announce: 0,
         interval_ms: 1000,
         assembled: try load(c, st.m.name),
-        meter: meter.new_meter(now_ms())
+        meter: meter.new_meter(now_ms()),
+        to_dial: []
     };
     screen.start(p.meter);
     let r = serve(p);
@@ -171,6 +178,13 @@ fn step(p: Peer) -> result[void] uses clock, random, Disk, Net {
     if now_ms() >= p.next_announce {
         announce(p);
     }
+    if len(p.to_dial) > 0 {
+        let e = p.to_dial[0];
+        set p.to_dial = slice(p.to_dial, 1, len(p.to_dial));
+        if not core.known(p.c, e.ip, e.port) and len(p.c.links) < core.max_links {
+            dial(p, e.ip, e.port);
+        }
+    }
     let ids = keys(p.wires);
     let ready = value_or(
         tcp.wait(map(ids, fn(id) => p.wires[id].sock), [p.listener], wait_ms),
@@ -191,7 +205,7 @@ fn accept_one(p: Peer) uses Net {
             if len(p.c.links) >= core.max_links {
                 tcp.close_conn(conn);
             } else {
-                add_link(p, conn, 0);
+                add_link(p, conn, slice(conn.peer, 0, text.rfind(conn.peer, ":")), 0);
             }
         }
         case err(_) {
@@ -199,11 +213,11 @@ fn accept_one(p: Peer) uses Net {
     }
 }
 
-fn add_link(p: Peer, s: tcp.Conn[uses net, serve], port: int) uses Net {
+fn add_link(p: Peer, s: tcp.Conn[uses net, serve], host: str, port: int) uses Net {
     let id = p.next_id;
     set p.next_id = id + 1;
     set p.wires[id] = new Wire { sock: s, want: 0 };
-    for o in core.open_link(p.c, id, port) {
+    for o in core.open_link(p.c, id, host, port) {
         act(p, o);
     }
 }
@@ -321,7 +335,7 @@ fn parse_listing(body: str) -> result[Listing] {
     return json.from_json(try json.parse_json(body));
 }
 
-# Tells the tracker where we are and what we lack, then dials the peers we are not connected to.
+# Tells the tracker where we are and what we lack, and takes the peers it lists to dial.
 fn announce(p: Peer) uses clock, Net {
     set p.next_announce = now_ms() + p.interval_ms;
     match post_announce(p, false) {
@@ -329,11 +343,7 @@ fn announce(p: Peer) uses clock, Net {
             set p.interval_ms = found.interval_ms;
             set p.next_announce = now_ms() + found.interval_ms;
             meter.announced(p.meter, "", len(found.peers), p.next_announce);
-            for e in found.peers {
-                if not core.known(p.c, e.port) and len(p.c.links) < core.max_links {
-                    dial(p, e.port);
-                }
-            }
+            set p.to_dial = found.peers;
         }
         case err(e) {
             meter.announced(p.meter, "tracker: " + e, -1, p.next_announce);
@@ -353,10 +363,10 @@ fn post_announce(p: Peer, stopped: bool) -> result[Listing] uses Net {
     return parse_listing(r.body);
 }
 
-fn dial(p: Peer, port: int) uses Net {
-    match tcp.connect("127.0.0.1", port, 1000) {
+fn dial(p: Peer, ip: str, port: int) uses Net {
+    match tcp.connect(ip, port, dial_ms) {
         case ok(conn) {
-            add_link(p, conn, port);
+            add_link(p, conn, ip, port);
         }
         case err(_) {
         }

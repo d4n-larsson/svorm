@@ -7,23 +7,28 @@ import tracker;
 
 const announce_var = "SWARM_ANNOUNCE_MS";
 const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
+const tracker_var = "SWARM_TRACKER";
 const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer NAME";
 
 @spec("cli")
 fn main() -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, env(announce_var, timeout_var), serve("0", "18480") {
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(announce_var, timeout_var, tracker_var), serve("0.0.0.0:0", "0.0.0.0:18480") {
     let a = args();
     if not usage_ok(a) {
         eprint(usage);
         exit(2);
     }
     if a[0] == "make" {
-        return make(a[1], piece_size_arg(a));
+        let url = try map_err(
+            manifest.check_tracker(value_or(env(tracker_var), manifest.tracker_url)),
+            fn(e) => tracker_var + ": " + e
+        );
+        return make(a[1], piece_size_arg(a), url);
     }
     if a[0] == "tracker" {
         let interval = try setting(announce_var, env(announce_var), 30000);
         let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(interval));
-        return web.serve_app("18480", 1, setup, tracker.app());
+        return web.serve_app("0.0.0.0:18480", 1, setup, tracker.app());
     }
     let timeout_ms = try setting(timeout_var, env(timeout_var), 10000);
     let name = try checked_name(a[1]);
@@ -102,7 +107,8 @@ fn checked_piece_size(text: str) -> result[int] {
 }
 
 @spec("files/swarm-file")
-fn make(name_arg: str, size_arg: str) -> result[void] uses console, file.read, file.write {
+fn make(name_arg: str, size_arg: str, tracker_url: str) -> result[void]
+    uses console, file.read, file.write {
     let name = try checked_name(name_arg);
     let piece_size = try checked_piece_size(size_arg);
     let path = "data/" + name;
@@ -116,6 +122,7 @@ fn make(name_arg: str, size_arg: str) -> result[void] uses console, file.read, f
         push(hashes, crypto.sha256(piece));
     }
     let m = manifest.from_hashes(name, size, piece_size, hashes);
+    set m.tracker = tracker_url;
     try write_file("data/" + name + ".swarm", manifest.encode(m));
     print(m.id);
     return ok();

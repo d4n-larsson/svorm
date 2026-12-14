@@ -159,7 +159,7 @@ export fn render(
         [
             new paint.Span {
                 style: value_style,
-                text: format("127.0.0.1:{}  up {}", c.port, units.duration(now - m.started))
+                text: format("0.0.0.0:{}  up {}", c.port, units.duration(now - m.started))
             }
         ],
         cols
@@ -265,15 +265,15 @@ fn peer_rows(m: meter.Meter, c: state.Core, cols: int) -> list[str] {
         [
             new paint.Span {
                 style: label_style,
-                text: "   " + text.align_left("PORT", 8) + text.align_right("HAS", 7) + text.align_right("ASKED", 7) + text.align_right("↓", 12) + text.align_right("↑", 12)
+                text: "   " + text.align_left("PEER", 22) + text.align_right("HAS", 7) + text.align_right("ASKED", 7) + text.align_right("↓", 12) + text.align_right("↑", 12)
             }
         ],
         cols
     ));
     for l in c.links {
-        var port = str(l.port);
+        var peer = core.address(l.host, l.port);
         if l.port == 0 {
-            set port = "?";
+            set peer = l.host + ":?";
         }
         var has_text = "hello";
         if l.stage == 2 {
@@ -283,7 +283,7 @@ fn peer_rows(m: meter.Meter, c: state.Core, cols: int) -> list[str] {
             [
                 new paint.Span {
                     style: value_style,
-                    text: "   " + text.align_left(port, 8) + text.align_right(has_text, 7)
+                    text: "   " + text.align_left(peer, 22) + text.align_right(has_text, 7)
                 },
                 new paint.Span { style: label_style, text: text.align_right(str(len(l.asked)), 7) },
                 new paint.Span {
@@ -315,7 +315,7 @@ fn sample_core() -> state.Core {
     let c = state.new_core(manifest.build("f.bin", data, 16384), 41007, 1500);
     set c.ours[0] = true;
     set c.ours[1] = true;
-    let _ = core.open_link(c, 1, 41012);
+    let _ = core.open_link(c, 1, "10.0.0.1", 41012);
     return c;
 }
 
@@ -347,7 +347,7 @@ test "the screen fills the terminal, never wider, and shows progress, speeds and
     expect(text.contains(screen, "↓ 16.0 KiB/s"));
     expect(text.contains(screen, "2 other peers in the swarm  next announce in 28s"));
     expect(text.contains(screen, "Peers  0 connected, 0 banned"));
-    expect(text.contains(screen, "41012     hello"));
+    expect(text.contains(screen, "10.0.0.1:41012          hello"));
     expect(text.contains(screen, "Ctrl-C stops the peer"));
     expect(text.contains(screen, "██░░"));
     meter.announced(m, "", 0, 30000);
@@ -375,8 +375,8 @@ test "one screen, exactly" {
     set l.owned = [true, true, true, false];
     push(l.asked, new state.Req { piece: 2, sent: 0 });
     set c.pending[2] = true;
-    let _ = core.open_link(c, 2, 0);
-    set c.banned[7001] = true;
+    let _ = core.open_link(c, 2, "10.0.0.3", 0);
+    set c.banned["10.0.0.4:7001"] = true;
     let m = meter.new_meter(1000);
     set m.on = true;
     meter.got(m, 1, 40000);
@@ -391,15 +391,15 @@ test "one screen, exactly" {
         " Progress  ███████████░░░░░░░░░░░ 50.0%  32.0 KiB of 64.0 KiB",
         " Speed     ↓ 9.8 KiB/s  ↑ 875 B/s   total ↓ 39.1 KiB ↑ 3.4 KiB",
         " Tracker   3 other peers in the swarm  next announce in 25s",
-        " Listening 127.0.0.1:41007  up 4s",
+        " Listening 0.0.0.0:41007  up 4s",
         "",
         " Pieces",
         " ██▓░",
         "",
         " Peers  1 connected, 1 banned",
-        "   PORT        HAS  ASKED           ↓           ↑",
-        "   41012     75.0%      1    39.1 KiB     2.9 KiB",
-        "   ?         hello      0         0 B       500 B",
+        "   PEER                      HAS  ASKED           ↓           ↑",
+        "   10.0.0.1:41012          75.0%      1    39.1 KiB     2.9 KiB",
+        "   10.0.0.3:?              hello      0         0 B       500 B",
         "",
         "",
         "",

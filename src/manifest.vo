@@ -1,6 +1,8 @@
 import std.bytes;
 import std.crypto;
 import std.json;
+import std.option;
+import std.regex;
 import std.text;
 
 export const tracker_url = "http://127.0.0.1:18480";
@@ -115,21 +117,22 @@ fn is_hash(s: str) -> bool {
     return true;
 }
 
-# The port of a tracker URL `http://127.0.0.1:PORT`.
+# The tracker URL, checked: http:// or https://, a host, an optional port and an optional path.
 @spec("files/checked")
-export fn tracker_port(url: str) -> result[int] {
-    let prefix = "http://127.0.0.1:";
-    if len(url) <= len(prefix) or slice(url, 0, len(prefix)) != prefix {
-        return err("tracker must be http://127.0.0.1:PORT");
-    }
-    let port = try map_err(
-        parse_int(slice(url, len(prefix), len(url))),
-        fn(e) => "bad tracker port"
+export fn check_tracker(url: str) -> result[str] {
+    let parts = regex.regex("^https?://[A-Za-z0-9.-]+(:([0-9]{1,5}))?(/[A-Za-z0-9._~/-]*)?$");
+    let m = try option.to_result(
+        regex.first_match(url, parts),
+        "not a tracker URL (http:// or https://, a host, a port, a path): " + url
     );
-    if port < 1 or port > 65535 {
-        return err("bad tracker port");
+    let port = value_or(parse_int(m.groups[2]), 0);
+    if m.took_part[2] and (port < 1 or port > 65535) {
+        return err("bad tracker port in " + url);
     }
-    return ok(port);
+    if text.ends_with(url, "/") {
+        return err("a tracker URL does not end in /: " + url);
+    }
+    return ok(url);
 }
 
 # The raw piece hashes of a manifest whose hex hashes were checked.
@@ -157,7 +160,7 @@ export fn parse(name: str, source: str) -> result[Manifest] {
     if swarm_id(raw_hashes(m)) != m.id {
         return err("swarm file: the id does not match the pieces");
     }
-    let _ = try tracker_port(m.tracker);
+    let _ = try map_err(check_tracker(m.tracker), fn(e) => "swarm file: " + e);
     return ok(m);
 }
 
@@ -198,7 +201,7 @@ test "a swarm file must match its name, size and id" {
     set wrong_size.size = 400000;
     expect(parse("s.bin", encode(wrong_size)) != ok(wrong_size));
     let wrong_tracker = clone(m);
-    set wrong_tracker.tracker = "http://example.com:1";
+    set wrong_tracker.tracker = "ftp://example.com:1";
     expect(parse("s.bin", encode(wrong_tracker)) != ok(wrong_tracker));
     expect(parse("s.bin", "{") != ok(m));
     let one_byte = build("s.bin", sample(1), 16384);
@@ -234,11 +237,26 @@ test "piece hashes and tracker URLs" {
     expect(not is_hash(text.repeat("0a", 31)));
     expect(not is_hash(text.repeat("g", 64)));
     expect(not is_hash(text.repeat("A", 64)));
-    expect_eq(tracker_port("http://127.0.0.1:18480"), ok(18480));
-    expect_eq(tracker_port("http://127.0.0.1:1"), ok(1));
-    expect_eq(tracker_port("http://127.0.0.1:65535"), ok(65535));
-    expect_eq(tracker_port("http://127.0.0.1:0"), err("bad tracker port"));
-    expect_eq(tracker_port("http://127.0.0.1:65536"), err("bad tracker port"));
-    expect_eq(tracker_port("http://127.0.0.1:"), err("tracker must be http://127.0.0.1:PORT"));
-    expect_eq(tracker_port("http://example.com:1"), err("tracker must be http://127.0.0.1:PORT"));
+    for good in [
+        "http://127.0.0.1:18480",
+        "http://127.0.0.1:1",
+        "https://tracker.example.org",
+        "http://10.0.0.5:65535",
+        "https://example.org/svorm/v1"
+    ] {
+        expect_eq(check_tracker(good), ok(good));
+    }
+    for bad in [
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:65536",
+        "http://127.0.0.1:",
+        "http://example.com/",
+        "http://user@example.com",
+        "http://example.com/?a=1",
+        "ftp://example.com",
+        "http://",
+        "example.com"
+    ] {
+        expect(check_tracker(bad) != ok(bad));
+    }
 }
