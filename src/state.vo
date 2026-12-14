@@ -24,6 +24,12 @@ export record Link {
     asked: list[Req];
     # When the last BLOCK came on this link.
     last_got: int;
+    # Whether we refuse its requests, and whether it refuses ours; both start true.
+    choking: bool;
+    choked_us: bool;
+    # The bytes of blocks it sent us, and we sent it, since the last rechoke.
+    got_recent: int;
+    sent_recent: int;
     # Piece -> the time until which it is not requested on this link again (after a BUSY).
     blocked: map[int, int];
 }
@@ -71,6 +77,10 @@ export record Core {
     banned: map[str, bool];
     pending: list[bool];
     partial: map[int, Partial];
+    # When the links to upload to are chosen again, and the one chosen at random until when.
+    rechoke_at: int;
+    optimistic: int;
+    optimistic_until: int;
 }
 
 export fn falses(n: int) -> list[bool] {
@@ -95,7 +105,10 @@ export fn new_core(m: manifest.Manifest, port: int, timeout_ms: int) -> Core {
         links: [],
         banned: new map[str, bool],
         pending: falses(n),
-        partial: new map[int, Partial]
+        partial: new map[int, Partial],
+        rechoke_at: 0,
+        optimistic: 0,
+        optimistic_until: 0
     };
 }
 

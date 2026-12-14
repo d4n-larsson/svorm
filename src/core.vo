@@ -47,6 +47,10 @@ export fn open_link(c: state.Core, id: int, host: str, port: int) -> list[state.
         owned: state.falses(c.n),
         asked: [],
         last_got: 0,
+        choking: true,
+        choked_us: true,
+        got_recent: 0,
+        sent_recent: 0,
         blocked: new map[int, int]
     });
     let hello = wire.encode(wire.hello, c.id + bytes.from_uint_be(c.port, 2));
@@ -104,6 +108,17 @@ export fn on_frame(c: state.Core, id: int, kind: int, payload: bytes, now: int) 
     if kind == wire.hello or kind == wire.bitfield {
         return state.close(c, id);
     }
+    if kind == wire.choke {
+        set l.choked_us = true;
+        while len(l.asked) > 0 {
+            state.release(c, l, 0);
+        }
+        return [];
+    }
+    if kind == wire.unchoke {
+        set l.choked_us = false;
+        return [];
+    }
     let i = bytes.to_uint_be(payload, 0, 4);
     if i >= c.n {
         return state.close(c, id);
@@ -142,6 +157,10 @@ fn on_indexed(
         if not c.ours[i] or b >= state.blocks_in(c, i) {
             return state.close(c, l.id);
         }
+        if l.choking {
+            return [state.Out.send { link: l.id, data: wire.block_frame(wire.busy, i, b) }];
+        }
+        set l.sent_recent = l.sent_recent + state.block_len(c, i, b);
         return [state.Out.upload { link: l.id, piece: i, block: b }];
     }
     let r = state.asked_index(l, i, b);
@@ -157,6 +176,7 @@ fn on_indexed(
     }
     state.release(c, l, r);
     set l.last_got = now;
+    set l.got_recent = l.got_recent + len(payload) - 8;
     return on_block(c, l, i, b, slice(payload, 8, len(payload)));
 }
 
@@ -270,12 +290,17 @@ test "a seeder answers requests for the blocks it has, and closes on others" {
     let _ = on_frame(c, 1, wire.hello, hello_from(c, 7005), 0);
     let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([false, false, false]), 0);
     expect_eq(on_frame(c, 1, wire.request, at(0, 1), 1), [
+        state.Out.send { link: 1, data: wire.block_frame(wire.busy, 0, 1) }
+    ]);
+    set c.links[0].choking = false;
+    expect_eq(on_frame(c, 1, wire.request, at(0, 1), 1), [
         state.Out.upload { link: 1, piece: 0, block: 1 }
     ]);
     expect_eq(on_frame(c, 1, wire.request, at(2, 0), 1), [
         state.Out.upload { link: 1, piece: 2, block: 0 }
     ]);
     expect_eq(on_frame(c, 1, wire.busy, at(2, 0), 1), []);
+    expect_eq(c.links[0].sent_recent, 16384 + 10);
     expect_eq(on_frame(c, 1, wire.request, at(2, 1), 1), [state.Out.close(1)]);
     let _ = open_link(c, 2, "10.0.0.1", 0);
     let _ = on_frame(c, 2, wire.hello, hello_from(c, 7006), 0);

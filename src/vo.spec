@@ -21,7 +21,7 @@ tracker/expiry A peer that has not announced for 3 announce intervals is forgott
 tracker/limits The tracker knows at most 100000 peers, at most 64 of them from one IP address. An announce of a new peer from an address that has 64 is 429, and one when the tracker knows 100000 is 503, after the silent peers are forgotten.
     pure
 tracker/swarms GET /swarms/ID lists every peer of the swarm with its IP address and port, [] for an unknown swarm; GET /health/live is 200; any other path is 404.
-wire Peers talk over TCP in frames: a 4-byte big-endian length L, then L bytes, the first the kind, the rest its payload. HELLO (0): the swarm id as 32 raw bytes and the sender's listening port (2 bytes); BITFIELD (1): one bit per piece; HAVE (2): a piece index (4 bytes); REQUEST (3) and BUSY (5): a piece index and a block index (4 bytes each); BLOCK (4): the two indexes, then the block's bytes. Block b of a piece is its 16384 bytes from b * 16384, the last block of a piece shorter when it must be.
+wire Peers talk over TCP in frames: a 4-byte big-endian length L, then L bytes, the first the kind, the rest its payload. HELLO (0): the swarm id as 32 raw bytes and the sender's listening port (2 bytes); BITFIELD (1): one bit per piece; HAVE (2): a piece index (4 bytes); REQUEST (3) and BUSY (5): a piece index and a block index (4 bytes each); BLOCK (4): the two indexes, then the block's bytes; CHOKE (6) and UNCHOKE (7): nothing. Block b of a piece is its 16384 bytes from b * 16384, the last block of a piece shorter when it must be.
 wire/frames A frame decodes back to the kind and payload it was encoded from, and a frame cut short does not decode. A length of 0 or over 9 + 16384, an unknown kind or a payload of the wrong length for its kind closes the connection.
     pure
 wire/bitfield In a BITFIELD, bit 0x80 >> (i % 8) of byte i / 8 is set when the sender has piece i; it has ceil(n / 8) bytes and the spare bits are 0.
@@ -37,9 +37,11 @@ peer/checking A BLOCK that answers no request or has the wrong length bans the s
     pure
 peer/addresses A peer listens on SWARM_PORT, or a free port, of every network interface and dials the IP and port the tracker lists. It knows a peer that connects by the IP it connects from and the port in its HELLO; a peer with the same port at another IP is another peer.
     pure
-peer/serving A REQUEST for a block of a piece the peer has is answered with that BLOCK, or BUSY; a REQUEST for a piece it has not announced, or for a block past the piece's last, closes the connection.
+peer/serving A REQUEST for a block of a piece the peer has is answered with that BLOCK, or BUSY when it cannot be read or the peer chokes the sender; a REQUEST for a piece it has not announced, or for a block past the piece's last, closes the connection.
     pure
 peer/timeouts A connection that has sent no BLOCK for SWARM_REQUEST_TIMEOUT_MS while a request waited that long is closed, and its requests go back to be asked of other peers; a slow connection that keeps sending blocks stays open.
+    pure
+peer/choking Every connection starts choked both ways. A peer uploads to at most 4 connections of a swarm, each one that lacks a piece the peer has, and sends UNCHOKE to a connection it starts uploading to and CHOKE to one it stops. Every 10 seconds it picks the 3 that sent it the most bytes in blocks since the last pick (once it has the whole file: that it sent the most to), and one more at random, kept for 30 seconds; between picks a free place goes at once to a connection that wants one, and one that no longer lacks anything is choked. It asks a connection that chokes it for nothing; a CHOKE puts its waiting requests back to be asked of others.
     pure
 peer/endgame Once every piece the peer lacks is started, it also asks each connection for the blocks still missing that it was not asked for yet, even when another connection was. The first copy of a block counts; a copy that comes later answers its request and is dropped.
     pure

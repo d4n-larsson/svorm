@@ -6,6 +6,8 @@ export const have = 2;
 export const request = 3;
 export const block = 4;
 export const busy = 5;
+export const choke = 6;
+export const unchoke = 7;
 
 # A piece travels in blocks of this many bytes, the last block of a piece shorter when it must be.
 export const block_size = 16384;
@@ -105,6 +107,9 @@ export fn payload_len(kind: int, n: int) -> int {
         case 4 {
             return -1;
         }
+        case 6, 7 {
+            return 0;
+        }
         else {
             return -2;
         }
@@ -163,6 +168,8 @@ test "bit order and frame lengths" {
     expect(not valid_length(0));
     expect(valid_length(1));
     expect_eq(payload_len(busy, 10), 8);
+    expect_eq(payload_len(unchoke, 10), 0);
+    expect_eq(payload_len(8, 10), -2);
     expect_eq(decode(bytes.from_ints([0, 0, 0, 0])), err("empty frame"));
     expect_eq(payload_len(9, 10), -2);
     expect_eq(payload_len(1, 9), 2);

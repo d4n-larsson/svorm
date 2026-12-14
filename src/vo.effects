@@ -1,4 +1,10 @@
 # vo effects record: update with `vo effects --update`
+choke.vo:contains pure
+choke.vo:insert pure
+choke.vo:interested pure
+choke.vo:rechoke pure
+choke.vo:score pure
+choke.vo:tick pure
 core.vo:address pure
 core.vo:at pure
 core.vo:ban pure
@@ -75,9 +81,11 @@ peer.vo:next_frame uses net, serve
 peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
 peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
 peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
+peer.vo:sample_swarm pure
 peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
 peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
 peer.vo:swarm_of pure
+peer.vo:test "a connection to us belongs to the swarm its HELLO names" pure
 peer.vo:wait_or_close pure
 rarest.vo:holders pure
 rarest.vo:pick pure
@@ -102,7 +110,9 @@ screen.vo:sample_core pure
 screen.vo:start uses console
 screen.vo:stop uses console
 screen.vo:test "one screen, exactly" pure
+screen.vo:test "several files: totals, then a line each" pure
 screen.vo:test "the screen fills the terminal, never wider, and shows progress, speeds and peers" pure
+screen.vo:tracker_cell pure
 state.vo:asked_index pure
 state.vo:block_len pure
 state.vo:blocks_in pure
@@ -128,6 +138,7 @@ swarm.vo:leave uses net, serve
 swarm.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
 swarm.vo:offer_from uses file.read
 swarm.vo:open uses file.read("data/"), file.write("data/"), file.delete("data/")
+swarm.vo:open_sample pure
 swarm.vo:parse_listing pure
 swarm.vo:post_announce uses net, serve
 swarm.vo:read_piece uses file.read

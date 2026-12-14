@@ -1,5 +1,6 @@
 # The peer process: one listening port for every swarm it shares, its connections, and the loop that
 # runs the protocol, the announces and the screen.
+import choke;
 import core;
 import manifest;
 import meter;
@@ -90,6 +91,7 @@ fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm
 # a connection has something to read or another is waiting (at most wait_ms) and handles those.
 fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
     for k, s in p.swarms {
+        try perform(p, k, choke.tick(s.c, now_ms(), random_int(0, 2147483647)));
         try perform(p, k, requests.tick(s.c, now_ms(), random_int(0, 2147483647)));
         if not s.assembled and core.complete(s.c) {
             try swarm.assemble(s);

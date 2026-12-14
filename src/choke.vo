@@ -1,0 +1,223 @@
+# Which peers a peer uploads to: at most 4 that want something it has. Every 10 seconds the 3 that sent
+# it the most since the last time (or, once it has the whole file, that it sent the most to) and one
+# chosen at random, kept 30 seconds; between those times a free place goes to the next that wants one.
+import core;
+import manifest;
+import state;
+import std.bytes;
+import wire;
+
+export const slots = 4;
+export const rechoke_ms = 10000;
+export const optimistic_ms = 30000;
+
+# Whether link l has opened and lacks a piece we have.
+export fn interested(c: state.Core, l: state.Link) -> bool {
+    if l.stage != 2 {
+        return false;
+    }
+    for i in 0..c.n {
+        if c.ours[i] and not l.owned[i] {
+            return true;
+        }
+    }
+    return false;
+}
+
+# The CHOKEs and UNCHOKEs to send now; r seeds the choices made at random.
+@spec("peer/choking")
+export fn tick(c: state.Core, now: int, r: int) -> list[state.Out] {
+    let chosen = new map[int, bool];
+    if now >= c.rechoke_at {
+        set c.rechoke_at = now + rechoke_ms;
+        for id in rechoke(c, now, r) {
+            set chosen[id] = true;
+        }
+        for l in c.links {
+            set l.got_recent = 0;
+            set l.sent_recent = 0;
+        }
+    } else {
+        var open = 0;
+        for l in c.links {
+            if not l.choking and interested(c, l) {
+                set chosen[l.id] = true;
+                set open = open + 1;
+            }
+        }
+        for l in c.links {
+            if open < slots and l.choking and interested(c, l) {
+                set chosen[l.id] = true;
+                set open = open + 1;
+            }
+        }
+    }
+    let outs = new list[state.Out];
+    for l in c.links {
+        let want = has(chosen, l.id);
+        if want == l.choking {
+            set l.choking = not want;
+            var kind = wire.choke;
+            if want {
+                set kind = wire.unchoke;
+            }
+            push(outs, state.Out.send { link: l.id, data: wire.encode(kind, bytes.from_text("")) });
+        }
+    }
+    return outs;
+}
+
+# The links to upload to: the best slots - 1 by bytes moved, and the one chosen at random.
+fn rechoke(c: state.Core, now: int, r: int) -> list[int] {
+    let seeding = core.complete(c);
+    let wanting = filter(c.links, fn(l) => interested(c, l));
+    var seed = r;
+    let order = new list[state.Link];
+    for l in wanting {
+        set seed = (seed * 1103515245 + 12345) % 2147483648;
+        insert(order, seed / 65536 % (len(order) + 1), l);
+    }
+    let best = new list[int];
+    while len(best) < slots - 1 and len(best) < len(order) {
+        var top = -1;
+        for k, l in order {
+            if not contains(best, l.id) and (top < 0 or score(order[k], seeding) > score(order[top], seeding)) {
+                set top = k;
+            }
+        }
+        push(best, order[top].id);
+    }
+    let kept = any(wanting, fn(l) => l.id == c.optimistic) and now < c.optimistic_until;
+    if not kept or contains(best, c.optimistic) {
+        set c.optimistic = 0;
+        for l in order {
+            if c.optimistic == 0 and not contains(best, l.id) {
+                set c.optimistic = l.id;
+                set c.optimistic_until = now + optimistic_ms;
+            }
+        }
+    }
+    if c.optimistic != 0 {
+        push(best, c.optimistic);
+    }
+    return best;
+}
+
+fn score(l: state.Link, seeding: bool) -> int {
+    if seeding {
+        return l.sent_recent;
+    }
+    return l.got_recent;
+}
+
+fn insert(xs: list[state.Link], at: int, x: state.Link) {
+    push(xs, x);
+    var k = len(xs) - 1;
+    while k > at {
+        set xs[k] = xs[k - 1];
+        set k = k - 1;
+    }
+    set xs[at] = x;
+}
+
+fn contains(xs: list[int], x: int) -> bool {
+    return any(xs, fn(y) => y == x);
+}
+
+fn sample(n: int) -> bytes {
+    let xs = new list[int];
+    for i in 0..n {
+        push(xs, i % 253);
+    }
+    return bytes.from_ints(xs);
+}
+
+# A core with piece 0 of 3 and links 1 to n that have nothing.
+fn getter(n: int) -> state.Core {
+    let data = sample(16384 * 3);
+    let c = state.new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    let _ = core.offer(c, 0, slice(data, 0, 16384));
+    for id in 1..n + 1 {
+        let _ = core.open_link(c, id, "10.0.0." + str(id), 0);
+        let _ = core.on_frame(c, id, wire.hello, c.id + bytes.from_uint_be(7000 + id, 2), 0);
+        let _ = core.on_frame(c, id, wire.bitfield, wire.to_bits([false, false, false]), 0);
+    }
+    return c;
+}
+
+fn unchoked(c: state.Core) -> list[int] {
+    return map(filter(c.links, fn(l) => not l.choking), fn(l) => l.id);
+}
+
+fn kinds(outs: list[state.Out]) -> list[int] {
+    let out = new list[int];
+    for o in outs {
+        match o {
+            case send(s) {
+                push(out, s.data[4]);
+            }
+            case close(_), save(_), upload(_) {
+            }
+        }
+    }
+    return out;
+}
+
+@spec("peer/choking")
+test "free places go at once to peers that want something, 4 at most" {
+    let c = getter(6);
+    set c.rechoke_at = 1000000;
+    expect(all(c.links, fn(l) => l.choking and l.choked_us and interested(c, l)));
+    let first = tick(c, 0, 1);
+    expect_eq(kinds(first), [wire.unchoke, wire.unchoke, wire.unchoke, wire.unchoke]);
+    expect_eq(unchoked(c), [1, 2, 3, 4]);
+    expect_eq(tick(c, 1, 1), []);
+    let _ = core.on_frame(c, 2, wire.have, bytes.from_uint_be(0, 4), 2);
+    expect(not interested(c, c.links[1]));
+    expect_eq(kinds(tick(c, 3, 1)), [wire.choke, wire.unchoke]);
+    expect_eq(unchoked(c), [1, 3, 4, 5]);
+    let none = getter(2);
+    set none.ours[0] = false;
+    expect_eq(tick(none, 0, 1), []);
+}
+
+@spec("peer/choking")
+test "every 10 seconds the 3 that sent the most and one at random, kept 30 seconds" {
+    let c = getter(6);
+    for l in c.links {
+        set l.got_recent = l.id * 100;
+    }
+    let _ = tick(c, 0, 7);
+    let open = unchoked(c);
+    expect_eq(len(open), 4);
+    expect(contains(open, 4) and contains(open, 5) and contains(open, 6));
+    let lucky = c.optimistic;
+    expect(lucky >= 1 and lucky <= 3 and contains(open, lucky));
+    expect(all(c.links, fn(l) => l.got_recent == 0));
+    expect_eq(c.rechoke_at, 10000);
+    expect_eq(tick(c, 5000, 7), []);
+    for l in c.links {
+        if l.id != lucky {
+            set l.got_recent = l.id * 100;
+        }
+    }
+    let _ = tick(c, 10000, 8);
+    expect_eq(c.optimistic, lucky);
+    expect(contains(unchoked(c), lucky));
+    expect_eq(len(unchoked(c)), 4);
+    let _ = tick(c, 20000, 9);
+    let _ = tick(c, 30000, 9);
+    expect_eq(len(unchoked(c)), 4);
+    expect(c.optimistic_until >= 30000);
+    let seeder = getter(5);
+    for i in 0..3 {
+        set seeder.ours[i] = true;
+    }
+    for l in seeder.links {
+        set l.got_recent = 1000;
+        set l.sent_recent = l.id;
+    }
+    let _ = tick(seeder, 0, 1);
+    let picked = unchoked(seeder);
+    expect(contains(picked, 3) and contains(picked, 4) and contains(picked, 5));
+}

@@ -4,7 +4,8 @@ svorm (a swarm with vo in it) is peer-to-peer file sharing in the [vo](https://g
 BitTorrent. `make` cuts a file into pieces and writes a swarm file with their SHA-256 hashes. A tracker
 tells peers about each other. Peers download the pieces they lack in 16 KiB blocks from several peers
 at once (rarest first, and from every peer that has them at the end), check every piece against its
-hash, ban peers that send bad data, and keep serving once they have the whole file.
+hash, ban peers that send bad data, and keep serving once they have the whole file. Each uploads to
+4 peers at a time: the 3 that send it the most, and one chosen at random (tit-for-tat).
 
 What it must do, wire protocol included, is in [src/vo.spec](src/vo.spec): one requirement per line,
 each proven by the tests that name it.
@@ -81,6 +82,7 @@ voke build        # build/svorm, rebuilt only when a source changes
 | `src/rarest.vo` | rarest-first piece choice |
 | `src/core.vo` | the peer protocol's rules, pure: frames in, actions out |
 | `src/requests.vo` | which blocks to ask each peer for, timeouts and the endgame |
+| `src/choke.vo` | which peers to upload to |
 | `src/peer.vo` | the peer's port, connections and loop over its swarms |
 | `src/swarm.vo` | one shared file: its pieces on disk and its tracker announces |
 | `src/screen.vo` | the peer's live screen (drawn only on a terminal), a line per file |

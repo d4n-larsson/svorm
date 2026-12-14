@@ -30,8 +30,8 @@ export fn tick(c: state.Core, now: int, r: int) -> list[state.Out] {
     if all(c.ours, fn(x) => x) {
         return outs;
     }
-    let open = filter(c.links, fn(l) => l.stage == 2);
-    let counts = rarest.holders(map(open, fn(l) => l.owned), c.n);
+    let counts = rarest.holders(map(filter(c.links, fn(l) => l.stage == 2), fn(l) => l.owned), c.n);
+    let open = filter(c.links, fn(l) => l.stage == 2 and not l.choked_us);
     var endgame = true;
     for i in 0..c.n {
         if not c.ours[i] and not c.pending[i] {
@@ -127,6 +127,7 @@ fn opened(c: state.Core, id: int, host: str, port: int, owned: list[bool]) {
     let _ = core.open_link(c, id, host, 0);
     let _ = core.on_frame(c, id, wire.hello, c.id + bytes.from_uint_be(port, 2), 0);
     let _ = core.on_frame(c, id, wire.bitfield, wire.to_bits(owned), 0);
+    let _ = core.on_frame(c, id, wire.unchoke, bytes.from_text(""), 0);
 }
 
 # The BLOCK frame's payload that answers request q with data.
@@ -182,6 +183,18 @@ test "16 blocks wait per link; started pieces are finished first; a whole piece 
     opened(c, 3, "10.0.0.3", 7003, all_ten);
     expect_eq(requests_to(tick(c, 60, 7), 3), max_asked);
     expect(all(c.links[1].asked, fn(q) => started[q.piece]));
+    expect_eq(core.on_frame(c, 3, wire.choke, bytes.from_text(""), 70), []);
+    expect_eq(len(c.links[1].asked), 0);
+    var waiting = 0;
+    for j in keys(c.partial) {
+        for n in c.partial[j].asked {
+            set waiting = waiting + n;
+        }
+    }
+    expect_eq(waiting, len(c.links[0].asked));
+    expect_eq(requests_to(tick(c, 80, 8), 3), 0);
+    let _ = core.on_frame(c, 3, wire.unchoke, bytes.from_text(""), 90);
+    expect_eq(requests_to(tick(c, 90, 9), 3), max_asked);
 }
 
 @spec("peer/checking", "peer/requests")
