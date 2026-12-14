@@ -16,7 +16,7 @@ jobs:
     env:
       VO_VERSION: v0.30.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install vo
         env:
