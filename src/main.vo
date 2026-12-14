@@ -18,7 +18,7 @@ const tracker_var = "SWARM_TRACKER";
 const port_var = "SWARM_PORT";
 
 # The release, MAJOR.MINOR.PATCH; the release workflow publishes only a tag `v` + this.
-const version = "0.2.0";
+const version = "0.3.0";
 const usage = "usage: svorm | svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm files | svorm get NAME | svorm share NAME | svorm follow LINK NAME | svorm version";
 
 @spec("cli")
