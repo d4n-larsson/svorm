@@ -111,6 +111,14 @@ voke build        # build/svorm, rebuilt only when a source changes
 voke build site   # the documentation site in build/site (site/), with its tools in build/site-venv
 ```
 
+A tracker for development runs in a container from that build (`compose.yaml`), at the default
+`http://127.0.0.1:18480`:
+
+```sh
+voke build && docker compose up -d   # start it; `docker compose restart` after a new build
+docker compose logs -f               # its log; `docker compose down` stops it
+```
+
 ## Layout
 
 | File | What |

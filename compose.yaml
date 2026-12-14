@@ -1,0 +1,12 @@
+# A tracker for development: `voke build && docker compose up -d`. It runs build/svorm, so
+# `docker compose restart` picks up a new build. Clients on this machine find it at the default
+# http://127.0.0.1:18480; others at http://THIS-MACHINE:18480.
+services:
+  tracker:
+    image: alpine:3.20
+    volumes: ["./build/svorm:/svorm:ro"]
+    command: ["/svorm", "tracker"]
+    environment:
+      SWARM_ANNOUNCE_MS: ${SWARM_ANNOUNCE_MS:-30000}
+    ports: ["18480:18480"]
+    restart: unless-stopped
