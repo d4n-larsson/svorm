@@ -308,3 +308,47 @@ test "a seeder answers requests for the blocks it has, and closes on others" {
     expect_eq(on_frame(c, 2, wire.request, at(3, 0), 1), [state.Out.close(2)]);
     expect_eq(len(c.links), 0);
 }
+
+@spec("peer/addresses", "peer/checking", "peer/opening", "peer/requests", "wire/frames")
+test "frames at their limits: a 1-byte block, a long HAVE, a late BITFIELD, a BUSY, a short block" {
+    let data = sample(16384 + 1);
+    let c = state.new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    let _ = open_link(c, 1, "10.0.0.1", 0);
+    let _ = on_frame(c, 1, wire.hello, hello_from(c, 7001), 0);
+    let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([true, true]), 0);
+    expect(known(c, "10.0.0.1", 7001));
+    expect(not known(c, "10.0.0.2", 7001));
+    expect(not known(c, "10.0.0.1", 7002));
+    expect_eq(state.blocks_in(c, 0), 1);
+    expect_eq(state.blocks_in(c, 1), 1);
+    set c.partial[1] = state.new_partial(1);
+    set c.pending[1] = true;
+    push(c.links[0].asked, new state.Req { piece: 1, block: 0, sent: 0 });
+    set c.partial[1].asked[0] = 1;
+    let one = on_frame(c, 1, wire.block, at(1, 0) + slice(data, 16384, 16385), 3);
+    expect_eq(one[0], state.Out.save { piece: 1, data: slice(data, 16384, 16385) });
+    expect_eq(c.links[0].got_recent, 1);
+    expect_eq(c.links[0].last_got, 3);
+    set c.partial[0] = state.new_partial(1);
+    push(c.links[0].asked, new state.Req { piece: 0, block: 0, sent: 0 });
+    expect_eq(on_frame(c, 1, wire.busy, at(0, 0), 5), []);
+    expect_eq(len(c.links[0].asked), 0);
+    expect_eq(c.links[0].blocked[0], 5 + busy_ms);
+    push(c.links[0].asked, new state.Req { piece: 0, block: 0, sent: 0 });
+    expect_eq(on_frame(c, 1, wire.block, at(0, 0) + slice(data, 0, 100), 6), [state.Out.close(1)]);
+    expect(has(c.banned, "10.0.0.1:7001"));
+    let _ = open_link(c, 2, "10.0.0.2", 0);
+    let _ = on_frame(c, 2, wire.hello, hello_from(c, 7002), 0);
+    let _ = on_frame(c, 2, wire.bitfield, wire.to_bits([true, true]), 0);
+    expect_eq(on_frame(c, 2, wire.have, at(0, 0) + bytes.from_uint_be(0, 1), 0), [
+        state.Out.close(2)
+    ]);
+    let _ = open_link(c, 3, "10.0.0.3", 0);
+    let _ = on_frame(c, 3, wire.hello, hello_from(c, 7003), 0);
+    let _ = on_frame(c, 3, wire.bitfield, wire.to_bits([true, true]), 0);
+    expect_eq(on_frame(c, 3, wire.bitfield, wire.to_bits([true, true]), 0), [state.Out.close(3)]);
+    let big = state.new_core(manifest.build("g.bin", sample(20000), 32768), 5000, 1500);
+    expect_eq(state.blocks_in(big, 0), 2);
+    expect_eq(state.block_len(big, 0, 0), 16384);
+    expect_eq(state.block_len(big, 0, 1), 20000 - 16384);
+}

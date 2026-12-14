@@ -51,5 +51,16 @@ test "spans are cut at the width, wide characters whole" {
     expect_eq(line, esc + "1mab" + esc + "0m" + esc + "2m語" + esc + "0m");
     expect_eq(plain(line), "ab語");
     expect_eq(plain(paint([new Span { style: "1", text: "abc" }], 3)), "abc");
+    expect_eq(
+        plain(paint([new Span { style: "1", text: "ab" }, new Span { style: "2", text: "cd" }], 4)),
+        "abcd"
+    );
+    expect_eq(
+        plain(paint(
+            [new Span { style: "1", text: "ab" }, new Span { style: "2", text: "cde" }],
+            4
+        )),
+        "abcd"
+    );
     expect_eq(paint([new Span { style: "1", text: "abc" }], 0), "");
 }

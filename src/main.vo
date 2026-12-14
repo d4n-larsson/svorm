@@ -331,6 +331,12 @@ test "commands, settings and piece sizes" {
     expect_eq(port_setting(err("not set")), ok(0));
     expect_eq(port_setting(ok("6881")), ok(6881));
     expect_eq(port_setting(ok("65535")), ok(65535));
+    expect_eq(port_setting(ok("1")), ok(1));
+    expect_eq(pick([], ["a.swarm"], ["photos"]), ok(new Picked {
+        swarms: ["a"],
+        shares: ["photos"]
+    }));
+    expect_eq(pick([], [], ["photos"]), ok(new Picked { swarms: [], shares: ["photos"] }));
     for bad in ["0", "65536", "-1", "http"] {
         expect_eq(port_setting(ok(bad)), err("SWARM_PORT: must be a port from 1 to 65535"));
     }

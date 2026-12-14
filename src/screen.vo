@@ -2,6 +2,7 @@
 # or a line for each of several files. Display only: Ctrl-C stops the peer.
 import core;
 import detail;
+import item;
 import manifest;
 import meter;
 import paint;
@@ -9,7 +10,6 @@ import state;
 import std.bytes;
 import std.terminal;
 import std.text;
-import store;
 import swarm;
 import units;
 
@@ -49,7 +49,7 @@ export fn stop(d: Display) uses console {
 # Draws the screen, at most every 250 ms: one file's details when the peer shares only it, else a
 # line for each share and each file.
 @spec("screen")
-export fn draw(d: Display, swarms: list[swarm.Swarm], items: list[Item], port: int, now: int)
+export fn draw(d: Display, swarms: list[swarm.Swarm], items: list[item.Item], port: int, now: int)
     uses console {
     if due(d, map(swarms, fn(s) => s.meter), now) {
         write(frame(d, swarms, items, port, now, terminal.size()));
@@ -72,7 +72,7 @@ fn due(d: Display, meters: list[meter.Meter], now: int) -> bool {
 fn frame(
     d: Display,
     swarms: list[swarm.Swarm],
-    items: list[Item],
+    items: list[item.Item],
     port: int,
     now: int,
     size: result[terminal.Size]
@@ -90,82 +90,11 @@ fn frame(
     return join(out, "");
 }
 
-# A line of the screen of several: a file, or a share with all its files.
-export record Item {
-    name: str;
-    share: bool;
-    size: int;
-    have: int;
-    down: int;
-    up: int;
-    down_s: int;
-    up_s: int;
-    peers: int;
-    note: paint.Span;
-}
-
-# The line of a file shared on its own.
-export fn file_item(s: swarm.Swarm) -> Item {
-    let it = sum_of(s.name, false, [s]);
-    set it.note = tracker_cell(s.meter);
-    return it;
-}
-
-# The line of a share: its files together, and a note on its version, conflicts or problem.
-export fn share_item(name: str, swarms: list[swarm.Swarm], note: str, problem: bool) -> Item {
-    let it = sum_of(name + "/", true, swarms);
-    var style = detail.value_style;
-    if problem {
-        set style = detail.error_style;
-    }
-    set it.note = new paint.Span { style: style, text: note };
-    return it;
-}
-
-fn sum_of(name: str, is_share: bool, swarms: list[swarm.Swarm]) -> Item {
-    let it = new Item {
-        name: name,
-        share: is_share,
-        size: 0,
-        have: 0,
-        down: 0,
-        up: 0,
-        down_s: 0,
-        up_s: 0,
-        peers: 0,
-        note: new paint.Span { style: detail.label_style, text: "" }
-    };
-    for s in swarms {
-        set it.size = it.size + s.c.size;
-        set it.have = it.have + s.c.size - store.lacking(s.c, s.c.ours);
-        set it.down = it.down + s.meter.down;
-        set it.up = it.up + s.meter.up;
-        set it.down_s = it.down_s + s.meter.down_per_s;
-        set it.up_s = it.up_s + s.meter.up_per_s;
-        set it.peers = it.peers + len(filter(s.c.links, fn(l) => l.stage == 2));
-    }
-    return it;
-}
-
-# What the tracker last said, in a few words.
-fn tracker_cell(m: meter.Meter) -> paint.Span {
-    if m.tracker_error != "" {
-        return new paint.Span { style: detail.error_style, text: m.tracker_error };
-    }
-    if m.swarm_peers < 0 {
-        return new paint.Span { style: detail.label_style, text: "announcing…" };
-    }
-    return new paint.Span {
-        style: detail.value_style,
-        text: format("{} {}", m.swarm_peers, detail.plural(m.swarm_peers, "peer"))
-    };
-}
-
 # The screen of several: the totals, then a line for each share and file.
 @spec("screen", "share")
 export fn overview(
     d: Display,
-    items: list[Item],
+    items: list[item.Item],
     port: int,
     now: int,
     rows: int,
@@ -381,40 +310,67 @@ test "several files: totals, then a line each" {
     meter.announced(a.meter, "", 3, 30000);
     meter.announced(b.meter, "tracker: refused", -1, 31000);
     let d = new_display(0);
-    let lines = overview(d, [file_item(a), file_item(b)], 41007, 5000, 12, 100);
+    let lines = overview(d, [item.file_item(a), item.file_item(b)], 41007, 5000, 12, 100);
     expect_eq(len(lines), 12);
     for l in lines {
         expect(text.display_width(paint.plain(l)) <= 100);
     }
     let plain = map(lines, paint.plain);
     expect(text.contains(plain[0], " svorm  2 files"));
-    expect(text.contains(plain[0], "downloading 1 of 2"));
-    expect(text.contains(plain[2], "↓ 39.1 KiB/s"));
-    expect(text.contains(plain[3], "0.0.0.0:41007  up 5s"));
-    expect(text.contains(plain[6], "a.bin"));
-    expect(text.contains(plain[6], "50.0%"));
-    expect(text.contains(plain[6], "39.1 KiB/s"));
-    expect(text.ends_with(plain[6], "3 peers"));
     expect(text.contains(plain[7], "a-name-much-longer-tha…"));
-    expect(text.contains(plain[7], "100.0%"));
     expect(text.contains(plain[7], "tracker: refused"));
-    expect(text.contains(plain[11], "Ctrl-C stops the peer"));
     for i in 0..4 {
         set a.c.ours[i] = true;
     }
     expect(text.contains(
-        paint.plain(overview(d, [file_item(a), file_item(b)], 41007, 5000, 12, 100)[0]),
+        paint.plain(overview(d, [item.file_item(a), item.file_item(b)], 41007, 5000, 12, 100)[0]),
         "seeding"
     ));
-    expect_eq(len(overview(d, [file_item(a), file_item(b)], 41007, 5000, 3, 20)), 3);
-    let photos = share_item("photos", [a, b], "owner, version 3", false);
-    let broken = share_item("music", [], "tracker: refused", true);
-    let mixed = map(overview(d, [photos, broken, file_item(a)], 41007, 5000, 12, 100), paint.plain);
+    expect_eq(len(overview(d, [item.file_item(a), item.file_item(b)], 41007, 5000, 3, 20)), 3);
+    let broken = item.share_item("music", [], "tracker: refused", true);
+    let mixed = map(
+        overview(d, [broken, broken, item.file_item(a)], 41007, 5000, 12, 100),
+        paint.plain
+    );
     expect(text.contains(mixed[0], " svorm  2 shares, 1 file"));
-    expect(text.contains(mixed[6], "photos/"));
-    expect(text.contains(mixed[6], "128.0 KiB"));
-    expect(text.ends_with(mixed[6], "owner, version 3"));
-    expect(text.contains(mixed[7], "music/"));
-    expect(text.contains(mixed[7], "100.0%") or text.contains(mixed[7], "0.0%"));
     expect_eq(broken.note.style, detail.error_style);
+    meter.announced(b.meter, "", 0, 31000);
+    expect_eq(item.file_item(b).note.text, "0 peers");
+    let m = meter.new_meter(0);
+    set d.on = true;
+    expect(due(d, [m], 1000));
+    expect(not due(d, [m], 1249));
+    expect(due(d, [m], 1250));
+}
+
+@spec("screen", "share")
+test "the screen of a share and a file, exactly" {
+    let a = swarm.open_sample("2026/beach.jpg", sample_core());
+    let b = swarm.open_sample("notes.txt", sample_core());
+    let c = swarm.open_sample("debian.iso", sample_core());
+    meter.got(a.meter, 1, 40000);
+    meter.got(b.meter, 2, 3000);
+    meter.sent(c.meter, 3, 900);
+    meter.measure(a.meter, 1000);
+    meter.measure(b.meter, 1000);
+    meter.measure(c.meter, 1000);
+    meter.announced(c.meter, "", 2, 30000);
+    let d = new_display(1000);
+    let items = [
+        item.share_item("photos", [a, b], "version 3, 1 conflict", false),
+        item.file_item(c)
+    ];
+    expect_eq(map(overview(d, items, 6881, 63000, 11, 100), paint.plain), [
+        " svorm  1 share, 1 file                                                          downloading 2 of 2 ",
+        "",
+        " Speed     ↓ 42.0 KiB/s  ↑ 900 B/s   total ↓ 42.0 KiB ↑ 900 B",
+        " Listening 0.0.0.0:6881  up 1m 2s",
+        "",
+        "   NAME                          SIZE    DONE            ↓            ↑  PEERS  TRACKER",
+        "   photos/                  128.0 KiB   50.0%   42.0 KiB/s        0 B/s      0  version 3, 1 conflic",
+        "   debian.iso                64.0 KiB   50.0%        0 B/s      900 B/s      0  2 peers",
+        "",
+        "",
+        " Ctrl-C stops the peer"
+    ]);
 }

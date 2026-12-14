@@ -154,4 +154,11 @@ test "the shelf keeps the newest signed index of each share and refuses the rest
     set s.held = len(v3.index) + len(v3.sig);
     expect_eq(put(s, key_of(other), json.encode(sample(1, other, "x"))).status, 200);
     expect_eq(len(s.shares), 2);
+    expect_eq(get(s, key).status, 200);
+    expect_eq(version(s, key).status, 200);
+    expect_eq(put(s, key, "{\"index\": \"{}\", \"sig\": \"\"}").status, 403);
+    let v4 = sample(4, owner, "four");
+    set s.held = max_bytes - (len(v4.index) + len(v4.sig)) + (len(v3.index) + len(v3.sig));
+    expect_eq(put(s, key, json.encode(v4)).status, 200);
+    expect_eq(s.held, max_bytes);
 }

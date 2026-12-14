@@ -374,4 +374,12 @@ test "peers are told apart by IP and port, at most 50 are listed, and the tracke
     expect_eq(answer(t, "10.9.9.9", entry(1, 0), 1000, 1).status, 503);
     expect_eq(answer(t, "10.9.9.9", entry(1, 0), 1501, 1).status, 200);
     expect_eq(t.total, max_peers - 132 + 1);
+    let fresh = new_tracker(500);
+    for port in 1..max_per_ip + 1 {
+        expect_eq(answer(fresh, "10.1.1.1", entry(port, 0), 0, 1).status, 200);
+    }
+    expect_eq(answer(fresh, "10.1.1.1", entry(max_per_ip + 1, 0), 0, 1).status, 429);
+    set fresh.total = max_peers - 1;
+    expect_eq(answer(fresh, "10.2.2.2", entry(1, 0), 0, 1).status, 200);
+    expect_eq(answer(fresh, "10.2.2.2", entry(2, 0), 0, 1).status, 503);
 }

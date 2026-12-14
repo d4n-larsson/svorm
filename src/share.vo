@@ -277,3 +277,41 @@ test "signatures are RFC 8032's Ed25519" {
     expect(not crypto.ed25519_verify(p, bytes.from_text("x"), s));
     expect(not crypto.ed25519_verify(slice(p, 0, 31), bytes.from_text(""), s));
 }
+
+@spec("share/checked", "share/link", "share/paths")
+test "keys are lowercase hex; paths at their limits; empty files have no pieces" {
+    expect(is_key(text.repeat("0123456789abcdef", 4)));
+    for bad in [
+        text.repeat("0", 63) + "g",
+        text.repeat("0", 63) + "A",
+        text.repeat("0", 63) + "/",
+        text.repeat("0", 63) + ":"
+    ] {
+        expect(not is_key(bad));
+    }
+    expect(valid_path(text.repeat("a", 255)));
+    expect(not valid_path(text.repeat("a", 256)));
+    let long = text.repeat(text.repeat("a", 254) + "/", 4) + text.repeat("b", 4);
+    expect_eq(len(long), 1024);
+    expect(valid_path(long));
+    expect(not valid_path(long + "b"));
+    let secret = value_or(bytes.from_hex(text.repeat("11", 32)), bytes.from_text(""));
+    let key = bytes.to_hex(crypto.ed25519_public(secret));
+    let empty = new Entry {
+        path: "e",
+        size: 0,
+        piece_size: 16384,
+        pieces: [],
+        id: manifest.swarm_id([])
+    };
+    let ix = sample_index(key, 1, [empty]);
+    expect_eq(check(signed(ix, secret), key, 0), ok(ix));
+    let with_piece = clone(empty);
+    set with_piece.pieces = [text.repeat("00", 32)];
+    let wrong = sample_index(key, 1, [with_piece]);
+    expect(check(signed(wrong, secret), key, 0) != ok(wrong));
+    let other_id = clone(empty);
+    set other_id.id = text.repeat("00", 32);
+    let wrong_id = sample_index(key, 1, [other_id]);
+    expect(check(signed(wrong_id, secret), key, 0) != ok(wrong_id));
+}

@@ -260,5 +260,21 @@ test "in the endgame the missing blocks are asked of every link; a late copy is 
     expect_eq(len(core.on_frame(c, 1, wire.block, answer(c, data, a[0]), 7)), 3);
     expect_eq(c.ours, [true, true]);
     expect_eq(len(keys(c.banned)), 0);
+    let lone = state.new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    opened(lone, 1, "10.0.0.1", 7001, [true, true, true]);
+    set lone.ours[1] = true;
+    set lone.ours[2] = true;
+    expect_eq(requests_to(tick(lone, 0, 1), 1), 1);
+    expect_eq(tick(lone, 1499, 1), []);
+    expect_eq(tick(lone, 1500, 1), [state.Out.close(1)]);
+    let first = state.new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    opened(first, 2, "10.0.0.2", 7002, [false, false, true]);
+    set first.ours[1] = true;
+    set first.pending[2] = true;
+    set first.partial[2] = state.new_partial(1);
+    set first.partial[2].asked[0] = 1;
+    expect_eq(tick(first, 0, 1), []);
+    set first.pending[0] = true;
+    expect_eq(requests_to(tick(first, 1, 1), 2), 1);
     expect_eq(len(c.links), 2);
 }

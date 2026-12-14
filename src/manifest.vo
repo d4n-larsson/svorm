@@ -234,6 +234,8 @@ test "names and piece sizes" {
     expect(not valid_piece_size(8192));
     expect(not valid_piece_size(1000));
     expect(not valid_piece_size(2097152));
+    expect(valid_piece_size(1048576));
+    expect(not valid_piece_size(1048577));
     expect_eq(piece_count(16384, 16384), 1);
     expect_eq(piece_count(16385, 16384), 2);
 }

@@ -13,6 +13,7 @@ choke.vo:sample pure
 choke.vo:score pure
 choke.vo:test "every 10 seconds the 3 that sent the most and one at random, kept 30 seconds" pure
 choke.vo:test "free places go at once to peers that want something, 4 at most" pure
+choke.vo:test "the one chosen at random is chosen again when it wants nothing more, or after 30 seconds" pure
 choke.vo:tick pure
 choke.vo:unchoked pure
 core.vo:address pure
@@ -31,6 +32,7 @@ core.vo:open_link pure
 core.vo:sample pure
 core.vo:test "HELLO then BITFIELD; a block nobody asked for bans its sender's address, not its port" pure
 core.vo:test "a seeder answers requests for the blocks it has, and closes on others" pure
+core.vo:test "frames at their limits: a 1-byte block, a long HAVE, a late BITFIELD, a BUSY, a short block" pure
 core.vo:well_formed pure
 detail.vo:bar pure
 detail.vo:fill pure
@@ -75,6 +77,10 @@ follower.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data
 follower.vo:put_empty uses file.read("data/"), file.write("data/"), file.delete("data/")
 follower.vo:swarm_id_of pure
 follower.vo:test "a follower deletes or replaces only its own unchanged files, and leaves the rest as conflicts" pure
+item.vo:file_item pure
+item.vo:share_item pure
+item.vo:sum_of pure
+item.vo:tracker_cell pure
 link.vo:next_frame uses net, serve
 link.vo:wait_or_close pure
 main.vo:checked_name pure
@@ -94,6 +100,7 @@ main.vo:run_tracker uses clock, random, env("SWARM_ANNOUNCE_MS"), serve("0.0.0.0
 main.vo:setting pure
 main.vo:test "commands, settings and piece sizes" pure
 main.vo:usage_ok pure
+main.vo:version_text pure
 manifest.vo:build pure
 manifest.vo:check_pieces pure
 manifest.vo:check_tracker pure
@@ -171,19 +178,16 @@ requests.vo:test "in the endgame the missing blocks are asked of every link; a l
 requests.vo:tick pure
 screen.vo:draw uses console
 screen.vo:due pure
-screen.vo:file_item pure
 screen.vo:frame pure
 screen.vo:new_display pure
 screen.vo:overview pure
 screen.vo:sample_core pure
-screen.vo:share_item pure
 screen.vo:start uses console
 screen.vo:stop uses console
-screen.vo:sum_of pure
 screen.vo:test "one screen, exactly" pure
 screen.vo:test "several files: totals, then a line each" pure
 screen.vo:test "the screen fills the terminal, never wider, and shows progress, speeds and peers" pure
-screen.vo:tracker_cell pure
+screen.vo:test "the screen of a share and a file, exactly" pure
 share.vo:check pure
 share.vo:entry_of pure
 share.vo:is_key pure
@@ -196,6 +200,7 @@ share.vo:sample_entry pure
 share.vo:sample_index pure
 share.vo:signed pure
 share.vo:test "an index is taken only signed by its share's key, newer, with good paths and files" pure
+share.vo:test "keys are lowercase hex; paths at their limits; empty files have no pieces" pure
 share.vo:test "links and paths" pure
 share.vo:test "signatures are RFC 8032's Ed25519" pure
 share.vo:valid_path pure

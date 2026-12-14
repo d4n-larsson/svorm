@@ -88,4 +88,16 @@ test "speeds: every second, or at once while nothing moved" {
     expect_eq([m.swarm_peers, m.next_announce], [-1, 5000]);
     announced(m, "", 0, 6000);
     expect_eq(m.swarm_peers, 0);
+    let up_only = new_meter(0);
+    sent(up_only, 1, 2000);
+    measure(up_only, 1000);
+    expect_eq(up_only.up_per_s, 2000);
+    sent(up_only, 1, 9000);
+    measure(up_only, 1500);
+    expect_eq(up_only.up_per_s, 2000);
+    measure(up_only, 2000);
+    expect_eq(up_only.up_per_s, 9000);
+    let still = new_meter(500);
+    measure(still, 500);
+    expect_eq(still.rate_at, 500);
 }

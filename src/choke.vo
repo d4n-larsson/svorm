@@ -176,6 +176,8 @@ test "free places go at once to peers that want something, 4 at most" {
     expect(not interested(c, c.links[1]));
     expect_eq(kinds(tick(c, 3, 1)), [wire.choke, wire.unchoke]);
     expect_eq(unchoked(c), [1, 3, 4, 5]);
+    let _ = core.open_link(c, 9, "10.0.0.9", 0);
+    expect(not interested(c, c.links[len(c.links) - 1]));
     let none = getter(2);
     set none.ours[0] = false;
     expect_eq(tick(none, 0, 1), []);
@@ -193,7 +195,7 @@ test "every 10 seconds the 3 that sent the most and one at random, kept 30 secon
     expect(contains(open, 4) and contains(open, 5) and contains(open, 6));
     let lucky = c.optimistic;
     expect(lucky >= 1 and lucky <= 3 and contains(open, lucky));
-    expect(all(c.links, fn(l) => l.got_recent == 0));
+    expect(all(c.links, fn(l) => l.got_recent == 0 and l.sent_recent == 0));
     expect_eq(c.rechoke_at, 10000);
     expect_eq(tick(c, 5000, 7), []);
     for l in c.links {
@@ -220,4 +222,37 @@ test "every 10 seconds the 3 that sent the most and one at random, kept 30 secon
     let _ = tick(seeder, 0, 1);
     let picked = unchoked(seeder);
     expect(contains(picked, 3) and contains(picked, 4) and contains(picked, 5));
+}
+
+@spec("peer/choking")
+test "the one chosen at random is chosen again when it wants nothing more, or after 30 seconds" {
+    let c = getter(5);
+    for l in c.links {
+        set l.got_recent = l.id * 100;
+    }
+    let _ = tick(c, 0, 3);
+    let lucky = c.optimistic;
+    expect(lucky == 1 or lucky == 2);
+    let other = 3 - lucky;
+    expect_eq(c.optimistic_until, optimistic_ms);
+    for l in c.links {
+        set l.got_recent = l.id * 100;
+    }
+    let _ = tick(c, rechoke_ms, 3);
+    expect_eq(c.optimistic, lucky);
+    let _ = core.on_frame(c, lucky, wire.have, bytes.from_uint_be(0, 4), rechoke_ms);
+    for l in c.links {
+        set l.got_recent = l.id * 100;
+    }
+    let _ = tick(c, 2 * rechoke_ms, 3);
+    expect_eq(c.optimistic, other);
+    expect_eq(unchoked(c), [other, 3, 4, 5]);
+    for l in c.links {
+        set l.got_recent = l.id * 100;
+    }
+    let _ = core.on_frame(c, lucky, wire.have, bytes.from_uint_be(0, 4), 0);
+    let until = c.optimistic_until;
+    let _ = tick(c, until - 1, 3);
+    expect_eq(c.optimistic, other);
+    expect_eq(c.optimistic_until, until);
 }

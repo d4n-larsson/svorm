@@ -1,0 +1,77 @@
+# A line of the screen of several files and shares: what one file, or a share with all its files, adds up to.
+import detail;
+import meter;
+import paint;
+import store;
+import swarm;
+
+# A line of the screen of several: a file, or a share with all its files.
+export record Item {
+    name: str;
+    share: bool;
+    size: int;
+    have: int;
+    down: int;
+    up: int;
+    down_s: int;
+    up_s: int;
+    peers: int;
+    note: paint.Span;
+}
+
+# The line of a file shared on its own.
+export fn file_item(s: swarm.Swarm) -> Item {
+    let it = sum_of(s.name, false, [s]);
+    set it.note = tracker_cell(s.meter);
+    return it;
+}
+
+# The line of a share: its files together, and a note on its version, conflicts or problem.
+export fn share_item(name: str, swarms: list[swarm.Swarm], note: str, problem: bool) -> Item {
+    let it = sum_of(name + "/", true, swarms);
+    var style = detail.value_style;
+    if problem {
+        set style = detail.error_style;
+    }
+    set it.note = new paint.Span { style: style, text: note };
+    return it;
+}
+
+fn sum_of(name: str, is_share: bool, swarms: list[swarm.Swarm]) -> Item {
+    let it = new Item {
+        name: name,
+        share: is_share,
+        size: 0,
+        have: 0,
+        down: 0,
+        up: 0,
+        down_s: 0,
+        up_s: 0,
+        peers: 0,
+        note: new paint.Span { style: detail.label_style, text: "" }
+    };
+    for s in swarms {
+        set it.size = it.size + s.c.size;
+        set it.have = it.have + s.c.size - store.lacking(s.c, s.c.ours);
+        set it.down = it.down + s.meter.down;
+        set it.up = it.up + s.meter.up;
+        set it.down_s = it.down_s + s.meter.down_per_s;
+        set it.up_s = it.up_s + s.meter.up_per_s;
+        set it.peers = it.peers + len(filter(s.c.links, fn(l) => l.stage == 2));
+    }
+    return it;
+}
+
+# What the tracker last said, in a few words.
+fn tracker_cell(m: meter.Meter) -> paint.Span {
+    if m.tracker_error != "" {
+        return new paint.Span { style: detail.error_style, text: m.tracker_error };
+    }
+    if m.swarm_peers < 0 {
+        return new paint.Span { style: detail.label_style, text: "announcing…" };
+    }
+    return new paint.Span {
+        style: detail.value_style,
+        text: format("{} {}", m.swarm_peers, detail.plural(m.swarm_peers, "peer"))
+    };
+}

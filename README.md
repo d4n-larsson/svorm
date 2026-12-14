@@ -128,6 +128,7 @@ voke build site   # the documentation site in build/site (site/), with its tools
 | `src/peer.vo` | the peer's port, connections and loop over its swarms |
 | `src/swarm.vo` | one shared file: its pieces on disk and its tracker announces |
 | `src/screen.vo` | the peer's live screen (drawn only on a terminal), a line per file |
+| `src/item.vo` | a line of that screen: a file, or a share with all its files |
 | `src/detail.vo` | the screen of one file, and the colors and rows the screens share |
 | `src/meter.vo` | bytes moved, speeds and the tracker's last answer, for the screen |
 | `src/state.vo` | the protocol's state: links, requests, pieces being put together, actions |

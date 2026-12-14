@@ -3,6 +3,7 @@
 import choke;
 import core;
 import folder;
+import item;
 import link;
 import manifest;
 import meter;
@@ -158,18 +159,18 @@ fn next_dial(s: swarm.Swarm, wires: int) -> option.Option[swarm.Entry] {
 }
 
 # The lines of the screen: each share, then each file shared on its own.
-fn items(p: Peer) -> list[screen.Item] {
-    let out = new list[screen.Item];
+fn items(p: Peer) -> list[item.Item] {
+    let out = new list[item.Item];
     for f in p.folders {
         let mine = map(
             filter(keys(f.swarms), fn(id) => has(p.swarms, f.swarms[id])),
             fn(id) => p.swarms[f.swarms[id]]
         );
-        push(out, screen.share_item(f.name, mine, folder.note_of(f), f.problem != ""));
+        push(out, item.share_item(f.name, mine, folder.note_of(f), f.problem != ""));
     }
     for s in all_swarms(p) {
         if s.folder < 0 {
-            push(out, screen.file_item(s));
+            push(out, item.file_item(s));
         }
     }
     return out;
@@ -430,5 +431,10 @@ test "one listed peer is dialed each step, when it is unknown and there is room"
     expect_eq(next_dial(s, 0), nothing);
     set s.to_dial = [e1];
     set s.c.banned["10.0.0.1:7001"] = true;
+    expect_eq(next_dial(s, 0), nothing);
+    set s.to_dial = [e2];
+    for id in 0..core.max_links {
+        let _ = core.open_link(s.c, id, "10.0.1.1", 0);
+    }
     expect_eq(next_dial(s, 0), nothing);
 }
