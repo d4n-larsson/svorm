@@ -323,6 +323,18 @@ fn hello_from(c: Core, port: int) -> bytes {
     return c.id + bytes.from_uint_be(port, 2);
 }
 
+# A HELLO payload for another swarm: a zero id.
+fn zero_hello(port: int) -> bytes {
+    let zero = bytes.from_uint_be(0, 8);
+    return zero + zero + zero + zero + bytes.from_uint_be(port, 2);
+}
+
+fn opened(c: Core, id: int, port: int, owned: list[bool]) {
+    let _ = open_link(c, id, 0);
+    let _ = on_frame(c, id, wire.hello, hello_from(c, port), 0);
+    let _ = on_frame(c, id, wire.bitfield, wire.to_bits(owned), 0);
+}
+
 fn piece_payload(data: bytes, i: int) -> bytes {
     return bytes.from_uint_be(i, 4) + slice(data, i * 16384, min(len(data), (i + 1) * 16384));
 }
@@ -345,6 +357,7 @@ test "a getter keeps 4 requests per link, checks pieces, announces them and bans
     );
     expect_eq(sent_kinds(got, 1), [wire.have]);
     expect(c.ours[i]);
+    expect(not any(c.links[0].asked, fn(q) => q.piece == i));
     expect_eq(len(tick(c, 40, 5)), 1);
     let j = c.links[0].asked[0].piece;
     let lie = bytes.from_uint_be(j, 4) + bytes.from_uint_be(0, 8) + slice(piece_payload(data, j), 12, 16388);
@@ -359,28 +372,15 @@ test "a getter keeps 4 requests per link, checks pieces, announces them and bans
 test "a piece that answers no request bans; a request for a piece we lack closes" {
     let data = sample(16384 * 3);
     let c = new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
-    let _ = open_link(c, 1, 0);
-    let _ = on_frame(c, 1, wire.hello, hello_from(c, 7002), 0);
-    let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([true, true, true]), 0);
+    opened(c, 1, 7002, [true, true, true]);
     expect_eq(on_frame(c, 1, wire.piece, piece_payload(data, 2), 5), [Out.close(1)]);
     expect(has(c.banned, 7002));
-    let _ = open_link(c, 2, 0);
-    let _ = on_frame(c, 2, wire.hello, hello_from(c, 7003), 0);
-    let _ = on_frame(c, 2, wire.bitfield, wire.to_bits([false, false, false]), 0);
+    opened(c, 2, 7003, [false, false, false]);
     expect_eq(on_frame(c, 2, wire.request, bytes.from_uint_be(1, 4), 5), [Out.close(2)]);
     let _ = open_link(c, 3, 0);
     expect_eq(on_frame(c, 3, wire.request, bytes.from_uint_be(0, 4), 5), [Out.close(3)]);
     let _ = open_link(c, 4, 0);
-    expect_eq(
-        on_frame(
-            c,
-            4,
-            wire.hello,
-            bytes.from_uint_be(0, 8) + bytes.from_uint_be(0, 8) + bytes.from_uint_be(0, 8) + bytes.from_uint_be(0, 8) + bytes.from_uint_be(7004, 2),
-            5
-        ),
-        [Out.close(4)]
-    );
+    expect_eq(on_frame(c, 4, wire.hello, zero_hello(7004), 5), [Out.close(4)]);
     expect_eq(len(c.links), 0);
 }
 
@@ -390,21 +390,49 @@ test "a seeder answers requests for the pieces it has, and closes on others" {
     for i in 0..3 {
         expect(offer(c, i, slice(data, i * 16384, min(len(data), (i + 1) * 16384))));
     }
+    expect(not offer(c, 0, slice(data, 0, 100)));
     expect(complete(c));
-    let _ = open_link(c, 1, 0);
+    let ours = Out.send { link: 1, data: wire.encode(wire.hello, hello_from(c, 5000)) };
+    expect_eq(open_link(c, 1, 0)[0], ours);
     let _ = on_frame(c, 1, wire.hello, hello_from(c, 7005), 0);
+    expect(known(c, 7005));
+    expect(known(c, 5000));
+    expect(not known(c, 7006));
     let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([false, false, false]), 0);
     let answer = on_frame(c, 1, wire.request, bytes.from_uint_be(2, 4), 1);
     expect_eq(answer, [Out.upload { link: 1, piece: 2 }]);
     expect_eq(on_frame(c, 1, wire.request, bytes.from_uint_be(3, 4), 1), [Out.close(1)]);
 }
 
+test "a HAVE is requested; a late HELLO, a short PIECE or a stray one closes or bans" {
+    let data = sample(16384 * 3);
+    let c = new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
+    opened(c, 1, 7001, [false, false, false]);
+    expect_eq(tick(c, 0, 1), []);
+    expect_eq(on_frame(c, 1, wire.have, bytes.from_uint_be(1, 4), 0), []);
+    expect_eq(tick(c, 0, 1), [Out.send { link: 1, data: wire.index_frame(wire.request, 1) }]);
+    expect_eq(on_frame(c, 1, wire.hello, zero_hello(0), 0), [Out.close(1)]);
+    expect(not has(c.banned, 7001));
+    opened(c, 2, 7002, [false, false, false]);
+    expect_eq(on_frame(c, 2, wire.bitfield, wire.to_bits([true, true, true]), 0), [Out.close(2)]);
+    opened(c, 3, 7003, [false, false, false]);
+    expect_eq(on_frame(c, 3, wire.piece, bytes.from_uint_be(0, 3), 0), [Out.close(3)]);
+    expect(not has(c.banned, 7003));
+    opened(c, 4, 7004, [false, false, false]);
+    expect_eq(on_frame(c, 4, wire.piece, bytes.from_uint_be(0, 4), 0), [Out.close(4)]);
+    expect(has(c.banned, 7004));
+    opened(c, 5, 1, [false, false, false]);
+    expect_eq(on_frame(c, 5, wire.piece, piece_payload(data, 0), 0), [Out.close(5)]);
+    expect(has(c.banned, 1));
+    opened(c, 6, 0, [false, false, false]);
+    expect_eq(on_frame(c, 6, wire.piece, piece_payload(data, 0), 0), [Out.close(6)]);
+    expect(not has(c.banned, 0));
+}
+
 test "after a BUSY a piece waits a second on that link; a silent link times out" {
     let data = sample(16384 * 2);
     let c = new_core(manifest.build("f.bin", data, 16384), 5000, 1500);
-    let _ = open_link(c, 1, 7006);
-    let _ = on_frame(c, 1, wire.hello, hello_from(c, 7006), 0);
-    let _ = on_frame(c, 1, wire.bitfield, wire.to_bits([true, true]), 0);
+    opened(c, 1, 7006, [true, true]);
     expect_eq(len(tick(c, 0, 1)), 2);
     expect_eq(on_frame(c, 1, wire.busy, bytes.from_uint_be(0, 4), 100), []);
     expect_eq(

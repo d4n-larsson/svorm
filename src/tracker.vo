@@ -210,6 +210,17 @@ test "the tracker answers 400 to a malformed announce and 422 to bad values" use
     ] {
         expect_eq(call(t, "POST", "/announce", body).status, 422);
     }
+    expect_eq(call(t, "POST", "/announce", entry(1, 0)).status, 200);
+    expect_eq(call(t, "POST", "/announce", entry(65535, 2)).status, 200);
+    let listed = call(t, "GET", "/swarms/" + sid, "");
+    expect_eq(listed.status, 200);
+    expect_eq(body_of(listed), value_or(
+        json.parse_json(
+            "{\"peers\": [{\"port\": 1, \"left\": 0}, {\"port\": 65535, \"left\": 2}]}"
+        ),
+        json.Json.null
+    ));
+    expect_eq(call(t, "GET", "/swarms/" + other, "").status, 200);
     expect_eq(call(t, "GET", "/nothing", "").status, 404);
     expect_eq(call(t, "GET", "/health/live", "").status, 200);
 }
@@ -243,6 +254,7 @@ test "the tracker lists the other peers of a swarm by port and forgets the silen
         "{{\"swarm\": \"{}\", \"port\": 18483, \"left\": 7, \"stopped\": true}}",
         sid
     ));
+    expect_eq(gone.status, 200);
     expect_eq(body_of(gone), value_or(
         json.parse_json("{\"interval_ms\": 500, \"peers\": []}"),
         json.Json.null
@@ -273,4 +285,7 @@ test "the tracker lists the other peers of a swarm by port and forgets the silen
         json.parse_json("{\"peers\": []}"),
         json.Json.null
     ));
+    set peers_of(t, sid, 0)[7] = new Seen { left: 0, at: 100 };
+    expect(has(peers_of(t, sid, 1600), 7));
+    expect(not has(peers_of(t, sid, 1601), 7));
 }

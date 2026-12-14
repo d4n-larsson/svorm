@@ -118,11 +118,14 @@ test "commands, settings and piece sizes" {
     expect(usage_ok(["make", "a.bin", "16384"]));
     expect(not usage_ok(["make"]));
     expect(not usage_ok(["peer"]));
+    expect(usage_ok(["peer", "a.bin"]));
+    expect(not usage_ok(["peer", "a.bin", "x"]));
     expect(not usage_ok(["tracker", "x"]));
     expect(not usage_ok(["frobnicate"]));
     expect(not usage_ok([]));
     expect_eq(setting("X", err("not set"), 7), ok(7));
     expect_eq(setting("X", ok("250"), 7), ok(250));
+    expect_eq(setting("X", ok("1"), 7), ok(1));
     expect_eq(setting("X", ok("0"), 7), err("X: must be a positive integer"));
     expect_eq(setting("X", ok("-5"), 7), err("X: must be a positive integer"));
     expect_eq(setting("X", ok("soon"), 7), err("X: must be a positive integer"));

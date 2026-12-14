@@ -1,6 +1,7 @@
 import std.bytes;
 import std.crypto;
 import std.json;
+import std.text;
 
 export const tracker_url = "http://127.0.0.1:18480";
 export const default_piece_size = 262144;
@@ -127,8 +128,8 @@ export fn raw_hashes(m: Manifest) -> list[bytes] {
 }
 
 # Parses and checks the swarm file text for name.
-export fn parse(name: str, text: str) -> result[Manifest] {
-    let doc = try map_err(json.parse_json(text), fn(e) => "swarm file is not JSON");
+export fn parse(name: str, source: str) -> result[Manifest] {
+    let doc = try map_err(json.parse_json(source), fn(e) => "swarm file is not JSON");
     let m: Manifest = try map_err(json.from_json(doc), fn(e) => "swarm file: " + e);
     if m.name != name {
         return err("swarm file is for " + m.name + ", not " + name);
@@ -187,6 +188,10 @@ test "a swarm file must match its name, size and id" {
     set wrong_tracker.tracker = "http://example.com:1";
     expect(parse("s.bin", encode(wrong_tracker)) != ok(wrong_tracker));
     expect(parse("s.bin", "{") != ok(m));
+    let one_byte = build("s.bin", sample(1), 16384);
+    expect_eq(parse("s.bin", encode(one_byte)), ok(one_byte));
+    let empty = build("s.bin", sample(0), 16384);
+    expect(parse("s.bin", encode(empty)) != ok(empty));
 }
 
 test "names and piece sizes" {
@@ -195,9 +200,30 @@ test "names and piece sizes" {
     expect(not valid_name(".hidden"));
     expect(not valid_name("../a.bin"));
     expect(not valid_name(""));
+    expect(valid_name("Z"));
+    expect(not valid_name("a b"));
+    expect(not valid_name("a/b"));
+    expect(valid_name(text.repeat("a", 64)));
+    expect(not valid_name(text.repeat("a", 65)));
     expect(valid_piece_size(16384));
     expect(valid_piece_size(1048576));
     expect(not valid_piece_size(8192));
     expect(not valid_piece_size(1000));
     expect(not valid_piece_size(2097152));
+    expect_eq(piece_count(16384, 16384), 1);
+    expect_eq(piece_count(16385, 16384), 2);
+}
+
+test "piece hashes and tracker URLs" {
+    expect(is_hash(text.repeat("0a", 32)));
+    expect(not is_hash(text.repeat("0a", 31)));
+    expect(not is_hash(text.repeat("g", 64)));
+    expect(not is_hash(text.repeat("A", 64)));
+    expect_eq(tracker_port("http://127.0.0.1:18480"), ok(18480));
+    expect_eq(tracker_port("http://127.0.0.1:1"), ok(1));
+    expect_eq(tracker_port("http://127.0.0.1:65535"), ok(65535));
+    expect_eq(tracker_port("http://127.0.0.1:0"), err("bad tracker port"));
+    expect_eq(tracker_port("http://127.0.0.1:65536"), err("bad tracker port"));
+    expect_eq(tracker_port("http://127.0.0.1:"), err("tracker must be http://127.0.0.1:PORT"));
+    expect_eq(tracker_port("http://example.com:1"), err("tracker must be http://127.0.0.1:PORT"));
 }

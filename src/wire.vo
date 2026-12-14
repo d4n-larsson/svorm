@@ -140,7 +140,9 @@ test "bit order and frame lengths" {
     expect(valid_length(16389, 16384));
     expect(not valid_length(16390, 16384));
     expect(not valid_length(0, 16384));
+    expect(valid_length(1, 16384));
     expect_eq(decode(bytes.from_ints([0, 0, 0, 0])), err("empty frame"));
     expect_eq(payload_len(9, 10), -2);
     expect_eq(payload_len(1, 9), 2);
+    expect_eq(payload_len(1, 8), 1);
 }
