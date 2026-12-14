@@ -13,13 +13,15 @@ import std.text;
 import store;
 import wire;
 
-export effects Net = net, serve("0.0.0.0:0");
+export effects Net = net, serve;
 export effects Disk = file.read("data/"), file.write("data/"), file.delete("data/");
 
 # What a peer process needs: the checked swarm file and the request timeout.
 export record Settings {
     m: manifest.Manifest;
     timeout_ms: int;
+    # The port to listen on, 0 for a free one.
+    port: int;
 }
 
 # The longest a step waits for something to read or accept, so that timeouts, requests after a BUSY
@@ -62,7 +64,10 @@ record Listing {
 
 # Runs the peer until SIGTERM or Ctrl-C, then tells the tracker it leaves.
 export fn run(st: Settings) -> result[void] uses console, clock, random, Disk, Net {
-    let l = try map_err(tcp.listen("0.0.0.0:0"), tcp.tcp_error_text);
+    let l = try map_err(
+        tcp.listen(format("0.0.0.0:{}", st.port)),
+        fn(e) => format("cannot listen on port {}: {}", st.port, tcp.tcp_error_text(e))
+    );
     let c = state.new_core(st.m, l.port, st.timeout_ms);
     let p = new Peer {
         c: c,

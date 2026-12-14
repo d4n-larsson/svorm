@@ -8,11 +8,12 @@ import tracker;
 const announce_var = "SWARM_ANNOUNCE_MS";
 const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
 const tracker_var = "SWARM_TRACKER";
+const port_var = "SWARM_PORT";
 const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer NAME";
 
 @spec("cli")
 fn main() -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(announce_var, timeout_var, tracker_var), serve("0.0.0.0:0", "0.0.0.0:18480") {
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(announce_var, timeout_var, tracker_var, port_var), serve {
     let a = args();
     if not usage_ok(a) {
         eprint(usage);
@@ -31,13 +32,14 @@ fn main() -> result[void]
         return web.serve_app("0.0.0.0:18480", 1, setup, tracker.app());
     }
     let timeout_ms = try setting(timeout_var, env(timeout_var), 10000);
+    let port = try port_setting(env(port_var));
     let name = try checked_name(a[1]);
     let text = try map_err(
         read_file("data/" + name + ".swarm"),
         fn(e) => "cannot read data/" + name + ".swarm: " + e
     );
     let m = try manifest.parse(name, text);
-    return peer.run(new peer.Settings { m: m, timeout_ms: timeout_ms });
+    return peer.run(new peer.Settings { m: m, timeout_ms: timeout_ms, port: port });
 }
 
 # Whether the arguments are a command with the right number of arguments.
@@ -87,6 +89,23 @@ fn setting(name: str, value: result[str], default: int) -> result[int] {
         }
         case err(_) {
             return ok(default);
+        }
+    }
+}
+
+# The peer's port from SWARM_PORT: 0 (a free one) when unset, else 1 to 65535.
+@spec("cli/settings")
+fn port_setting(value: result[str]) -> result[int] {
+    match value {
+        case ok(text) {
+            let n = value_or(parse_int(text), 0);
+            if n < 1 or n > 65535 {
+                return err(port_var + ": must be a port from 1 to 65535");
+            }
+            return ok(n);
+        }
+        case err(_) {
+            return ok(0);
         }
     }
 }
@@ -163,6 +182,12 @@ test "commands, settings and piece sizes" {
     expect_eq(setting("X", ok("0"), 7), err("X: must be a positive integer"));
     expect_eq(setting("X", ok("-5"), 7), err("X: must be a positive integer"));
     expect_eq(setting("X", ok("soon"), 7), err("X: must be a positive integer"));
+    expect_eq(port_setting(err("not set")), ok(0));
+    expect_eq(port_setting(ok("6881")), ok(6881));
+    expect_eq(port_setting(ok("65535")), ok(65535));
+    for bad in ["0", "65536", "-1", "http"] {
+        expect_eq(port_setting(ok(bad)), err("SWARM_PORT: must be a port from 1 to 65535"));
+    }
     expect_eq(checked_piece_size("32768"), ok(32768));
     expect(checked_piece_size("1000") != ok(1000));
     expect(checked_name("../a.bin") != ok("../a.bin"));

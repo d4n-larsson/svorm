@@ -25,25 +25,27 @@ tracker's last answer, and each connection with how much of the file it has and 
 Ctrl-C stops the peer and gives the terminal back. With output going to a file or a pipe it prints
 nothing, as before.
 
-`PIECE_SIZE` is a power of two from 16384 to 1048576 (default 262144). Three settings come from
+`PIECE_SIZE` is a power of two from 16384 to 1048576 (default 262144). Four settings come from
 the environment:
 
 | Variable | Used by | Default |
 |---|---|---|
 | `SWARM_ANNOUNCE_MS` | tracker: how often peers announce | `30000` |
 | `SWARM_REQUEST_TIMEOUT_MS` | peer: how long a request may wait | `10000` |
+| `SWARM_PORT` | peer: the port to listen on, for port forwarding | a free port |
 | `SWARM_TRACKER` | make: the tracker URL written in the swarm file (`http(s)://HOST[:PORT][/PATH]`) | `http://127.0.0.1:18480` |
 
 ### On a network
 
-The tracker listens on port 18480 and each peer on a free port, both on every network interface.
+The tracker listens on port 18480 and each peer on `SWARM_PORT` or a free port, both on every
+network interface.
 The tracker lists peers by IP and port, at most 50 at a time, and holds at most 100000 peers, 64 per
 IP. To share across machines, run `make` with `SWARM_TRACKER` set to an address the other machines
 can reach, for example `SWARM_TRACKER=http://192.168.1.10:18480`. The tracker
 takes each peer's IP from its connection: a peer that reaches it at 127.0.0.1 is listed as
 127.0.0.1, so give `SWARM_TRACKER` the tracker's network address, never 127.0.0.1, when other
 machines join. A peer behind NAT can download, but others can only reach it if its port is
-forwarded.
+forwarded: set `SWARM_PORT` and forward that port to the machine.
 
 ### Example
 

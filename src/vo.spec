@@ -1,10 +1,10 @@
 # What svorm must do, one requirement per line. New behaviour starts here.
 # `vo spec status src/main.vo` runs the tests that name each requirement and says where it stands.
-cli The commands are `make NAME [PIECE_SIZE]`, `tracker` and `peer NAME`. They touch only data/ in the directory they run in, the three settings, the hosts they are told about, the tracker's port 18480 and a free port for each peer, both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve("0.0.0.0:0", "0.0.0.0:18480")
+cli The commands are `make NAME [PIECE_SIZE]`, `tracker` and `peer NAME`. They touch only data/ in the directory they run in, the three settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve
 cli/usage Any other command, a missing NAME or extra arguments print a usage text containing `usage:` to stderr, exit status 2.
     pure
-cli/settings SWARM_ANNOUNCE_MS (the tracker's announce interval, default 30000) and SWARM_REQUEST_TIMEOUT_MS (how long a peer's request may wait, default 10000) are milliseconds; one that is not a positive integer is `error: NAME: must be a positive integer`, exit status 1, before anything else happens. SWARM_TRACKER is the tracker `make` writes in a swarm file, default `http://127.0.0.1:18480`; one that is not a tracker URL (files/checked) is `error: SWARM_TRACKER: ` and why, exit status 1.
+cli/settings SWARM_ANNOUNCE_MS (the tracker's announce interval, default 30000) and SWARM_REQUEST_TIMEOUT_MS (how long a peer's request may wait, default 10000) are milliseconds; one that is not a positive integer is `error: NAME: must be a positive integer`, exit status 1, before anything else happens. SWARM_TRACKER is the tracker `make` writes in a swarm file, default `http://127.0.0.1:18480`; one that is not a tracker URL (files/checked) is `error: SWARM_TRACKER: ` and why, exit status 1. SWARM_PORT is the port a peer listens on, so that it can be forwarded to it; unset, a free port; one that is not 1 to 65535 is `error: SWARM_PORT: must be a port from 1 to 65535`, exit status 1.
     pure
 files A shared file is cut into pieces, and its swarm file says which.
 files/names A NAME is 1 to 64 of A-Z, a-z, 0-9, `.`, `_` and `-`, not starting with `.`.
@@ -35,7 +35,7 @@ peer/rarest The next piece to ask a peer for is one that peer has, we lack and h
     pure
 peer/checking A BLOCK that answers no request or has the wrong length bans the sender. When the last block of a piece comes, the piece is checked against its hash; a piece that does not match bans every peer that sent a block of it and is asked for again. A ban closes the peer's connection, drops the bytes, and its address (its IP and the port in its HELLO) is never dialed again and is closed right after its HELLO when it connects, until the peer ends.
     pure
-peer/addresses A peer listens on a free port of every network interface and dials the IP and port the tracker lists. It knows a peer that connects by the IP it connects from and the port in its HELLO; a peer with the same port at another IP is another peer.
+peer/addresses A peer listens on SWARM_PORT, or a free port, of every network interface and dials the IP and port the tracker lists. It knows a peer that connects by the IP it connects from and the port in its HELLO; a peer with the same port at another IP is another peer.
     pure
 peer/serving A REQUEST for a block of a piece the peer has is answered with that BLOCK, or BUSY; a REQUEST for a piece it has not announced, or for a block past the piece's last, closes the connection.
     pure

@@ -19,9 +19,10 @@ core.vo:well_formed pure
 main.vo:checked_name pure
 main.vo:checked_piece_size pure
 main.vo:file_size uses file.read
-main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve("0.0.0.0:0", "0.0.0.0:18480")
+main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve
 main.vo:make uses console, file.read, file.write
 main.vo:piece_size_arg pure
+main.vo:port_setting pure
 main.vo:setting pure
 main.vo:test "commands, settings and piece sizes" pure
 main.vo:usage_ok pure
@@ -52,26 +53,26 @@ meter.vo:test "speeds: every second, or at once while nothing moved" pure
 paint.vo:paint pure
 paint.vo:plain pure
 paint.vo:test "spans are cut at the width, wide characters whole" pure
-peer.vo:accept_one uses net, serve("0.0.0.0:0")
-peer.vo:act uses net, serve("0.0.0.0:0")
-peer.vo:add_link uses net, serve("0.0.0.0:0")
-peer.vo:announce uses net, clock, serve("0.0.0.0:0")
+peer.vo:accept_one uses net, serve
+peer.vo:act uses net, serve
+peer.vo:add_link uses net, serve
+peer.vo:announce uses net, clock, serve
 peer.vo:announce_body pure
 peer.vo:assemble uses file.read("data/"), file.write("data/"), file.delete("data/")
 peer.vo:block_frame uses file.read
 peer.vo:close_link pure
-peer.vo:dial uses net, serve("0.0.0.0:0")
+peer.vo:dial uses net, serve
 peer.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
-peer.vo:next_frame uses net, serve("0.0.0.0:0")
+peer.vo:next_frame uses net, serve
 peer.vo:offer_from uses file.read
 peer.vo:parse_listing pure
-peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve("0.0.0.0:0")
-peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve("0.0.0.0:0")
-peer.vo:post_announce uses net, serve("0.0.0.0:0")
+peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
+peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
+peer.vo:post_announce uses net, serve
 peer.vo:read_piece uses file.read
-peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve("0.0.0.0:0")
-peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve("0.0.0.0:0")
-peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve("0.0.0.0:0")
+peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
+peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
+peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
 peer.vo:wait_or_close pure
 rarest.vo:holders pure
 rarest.vo:pick pure
