@@ -135,7 +135,7 @@ main.vo:checked_name pure
 main.vo:checked_piece_size pure
 main.vo:distinct pure
 main.vo:file_size uses file.read
-main.vo:main uses console, input, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
+main.vo:main uses console, input, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_BEHIND_PROXY", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
 main.vo:make uses console, file.read, file.write
 main.vo:peer_settings uses file.read("home:svorm/"), file.write("home:svorm/"), env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER")
 main.vo:pick pure
@@ -146,9 +146,10 @@ main.vo:run_follow uses console, file.read("home:svorm/"), file.write("home:svor
 main.vo:run_make uses console, file.read, file.write, env("SWARM_TRACKER")
 main.vo:run_peer uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
 main.vo:run_share uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), env("SWARM_TRACKER"), entropy
-main.vo:run_tracker uses clock, random, env("SWARM_ANNOUNCE_MS"), serve("0.0.0.0:18480")
+main.vo:run_tracker uses clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_BEHIND_PROXY"), serve("0.0.0.0:18480")
 main.vo:setting pure
 main.vo:settings_now uses file.read, env("SWARM_PORT", "SWARM_TRACKER")
+main.vo:switch_setting pure
 main.vo:test "commands, settings and piece sizes" pure
 main.vo:tracker_setting uses file.read, env("SWARM_TRACKER")
 main.vo:usage_ok pure
@@ -341,6 +342,7 @@ tracker.vo:put_file pure
 tracker.vo:put_share pure
 tracker.vo:sort_by_name pure
 tracker.vo:swarm uses clock
+tracker.vo:test "behind a proxy, a peer is known by the last address of X-Forwarded-For" pure
 tracker.vo:test "peers are told apart by IP and port, at most 50 are listed, and the tracker has limits" pure
 tracker.vo:test "the catalog keeps offered swarm files, lists those a peer has, and forgets the rest" uses clock, random
 tracker.vo:test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock, random

@@ -258,7 +258,7 @@ fn start_tracker(a: App) uses clock, random, serve {
 fn tracker_worker() -> result[workers.Worker[int, str], workers.WorkerError]
     uses clock, random, serve {
     let body: fn(workers.Link[int, str]) uses clock, random, serve = fn(link) {
-        let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(30000));
+        let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(30000, false));
         match web.serve_app("0.0.0.0:18480", 1, setup, tracker.app()) {
             case ok() {
             }

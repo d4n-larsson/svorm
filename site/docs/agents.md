@@ -51,6 +51,7 @@ $ kill $!                                 # SIGTERM: the peer tells the tracker 
 | `SWARM_PORT` | `peer`: listening port, for forwarding | free port |
 | `SWARM_REQUEST_TIMEOUT_MS` | `peer`: close a connection after this long with no block | `10000` |
 | `SWARM_ANNOUNCE_MS` | `tracker`: announce interval | `30000` |
+| `SWARM_BEHIND_PROXY` | `tracker`: `1` behind a reverse proxy, which must be the only way in | `0` |
 
 ## Errors
 

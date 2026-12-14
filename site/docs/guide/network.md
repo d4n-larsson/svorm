@@ -18,9 +18,9 @@ $ SWARM_TRACKER=http://192.168.1.10:18480 svorm make debian.iso
     other machine itself to everyone else. When peers on other machines join, every swarm file must
     name the tracker by its network address.
 
-A tracker URL is `http://` or `https://`, a host, an optional port and an optional path, so a tracker
-behind a reverse proxy works too: `https://example.org/svorm`. Run the tracker anywhere every peer can
-reach; it uses little memory and no disk.
+A tracker URL is `http://` or `https://`, a host, an optional port and an optional path:
+`https://tracker.example.org`. Run the tracker anywhere every peer can reach; it uses little memory and
+no disk. [Running a tracker](tracker.md) shows a server with HTTPS.
 
 ## Behind NAT
 

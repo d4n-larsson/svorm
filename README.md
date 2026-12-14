@@ -85,6 +85,7 @@ environment, before the app's settings:
 | Variable | Used by | Default |
 |---|---|---|
 | `SWARM_ANNOUNCE_MS` | tracker: how often peers announce | `30000` |
+| `SWARM_BEHIND_PROXY` | tracker: `1` behind a reverse proxy, to take peers' addresses from `X-Forwarded-For` | `0` |
 | `SWARM_REQUEST_TIMEOUT_MS` | peer: how long a request may wait | `10000` |
 | `SWARM_PORT` | peer: the port to listen on, for port forwarding | the app's setting, or a free port |
 | `SWARM_TRACKER` | the tracker URL (`http(s)://HOST[:PORT][/PATH]`) written in swarm files and asked by files and get | the app's setting, or `http://127.0.0.1:18480` |
@@ -100,6 +101,10 @@ takes each peer's IP from its connection: a peer that reaches it at 127.0.0.1 is
 127.0.0.1, so give `SWARM_TRACKER` the tracker's network address, never 127.0.0.1, when other
 machines join. A peer behind NAT can download, but others can only reach it if its port is
 forwarded: set `SWARM_PORT` and forward that port to the machine.
+
+A tracker for others to use runs from the container image `ghcr.io/d4n-larsson/svorm`, published with
+each release: `docker run -d -p 18480:18480 ghcr.io/d4n-larsson/svorm`. Behind HTTPS, see
+[Running a tracker](https://d4n-larsson.github.io/svorm/guide/tracker/).
 
 ## Building a binary
 

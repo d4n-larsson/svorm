@@ -1,7 +1,8 @@
 # A release: pushing a tag `vX.Y.Z` checks svorm, builds it for the three architectures vo supports,
 # tries each with a file transfer (the other two under qemu), and publishes `svorm-linux-x86_64`,
 # `svorm-linux-aarch64`, `svorm-linux-riscv64` and `SHA256SUMS`, with that version's section of
-# CHANGELOG.md as the notes. The tag must match `svorm version`.
+# CHANGELOG.md as the notes, and the tracker's container image ghcr.io/d4n-larsson/svorm (Dockerfile)
+# for the three, tagged with the version and latest. The tag must match `svorm version`.
 name: Release
 
 on:
@@ -10,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 env:
   VO_VERSION: v0.36.0
@@ -62,6 +64,19 @@ jobs:
           (cd dist && sha256sum svorm-linux-* > SHA256SUMS && cat SHA256SUMS)
           awk -v v="${GITHUB_REF_NAME#v}" '$0 ~ "^## " v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           test -s notes.md || echo "See CHANGELOG.md." > notes.md
+      - name: Publish the tracker image
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          for a in x86_64:amd64 aarch64:arm64 riscv64:riscv64; do
+            mkdir -p "build/image/${a#*:}"
+            cp "dist/svorm-linux-${a%%:*}" "build/image/${a#*:}/svorm"
+          done
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx build --platform linux/amd64,linux/arm64,linux/riscv64 \
+            -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" --push .
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

@@ -42,6 +42,7 @@ tracker here. Every command uses them too. The variables below count instead whe
 | `SWARM_PORT` | `peer` | the port to listen on, 1 to 65535, for port forwarding | a free port |
 | `SWARM_REQUEST_TIMEOUT_MS` | `peer` | how long a request may wait with no block coming before the connection closes | `10000` |
 | `SWARM_ANNOUNCE_MS` | `tracker` | how often peers announce; a peer silent for 3 intervals is forgotten | `30000` |
+| `SWARM_BEHIND_PROXY` | `tracker` | `1`: take each peer's address from the proxy's `X-Forwarded-For` ([Running a tracker](../guide/tracker.md)) | `0` |
 
 A setting with a bad value stops the command before it does anything.
 

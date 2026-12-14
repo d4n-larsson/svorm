@@ -16,6 +16,7 @@ const announce_var = "SWARM_ANNOUNCE_MS";
 const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
 const tracker_var = "SWARM_TRACKER";
 const port_var = "SWARM_PORT";
+const proxy_var = "SWARM_BEHIND_PROXY";
 
 # The release, MAJOR.MINOR.PATCH; the release workflow publishes only a tag `v` + this.
 const version = "0.3.0";
@@ -23,7 +24,7 @@ const usage = "usage: svorm | svorm make NAME [PIECE_SIZE] | svorm tracker | svo
 
 @spec("cli")
 fn main() -> result[void]
-    uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env(announce_var, timeout_var, tracker_var, port_var), serve, entropy, input {
+    uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env(announce_var, timeout_var, tracker_var, port_var, proxy_var), serve, entropy, input {
     let a = args();
     if len(a) == 0 {
         return run_app();
@@ -98,9 +99,14 @@ fn run_make(a: list[str]) -> result[void] uses console, file.read, file.write, e
     return make(a[1], piece_size_arg(a), url);
 }
 
-fn run_tracker() -> result[void] uses clock, random, env(announce_var), serve("0.0.0.0:18480") {
+fn run_tracker() -> result[void]
+    uses clock, random, env(announce_var, proxy_var), serve("0.0.0.0:18480") {
     let interval = try setting(announce_var, env(announce_var), 30000);
-    let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(interval));
+    let behind_proxy = try switch_setting(proxy_var, env(proxy_var));
+    let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(
+        interval,
+        behind_proxy
+    ));
     return web.serve_app("0.0.0.0:18480", 1, setup, tracker.app());
 }
 
@@ -294,6 +300,22 @@ fn setting(name: str, value: result[str], default: int) -> result[int] {
     }
 }
 
+# A setting that is on or off: "1" on, "0" or unset off.
+@spec("cli/settings")
+fn switch_setting(name: str, value: result[str]) -> result[bool] {
+    match value {
+        case ok(v) {
+            if v == "1" or v == "0" {
+                return ok(v == "1");
+            }
+            return err(name + ": must be 0 or 1");
+        }
+        case err(_) {
+            return ok(false);
+        }
+    }
+}
+
 # The peer's port from SWARM_PORT: 0 (a free one) when unset, else 1 to 65535.
 @spec("cli/settings")
 fn port_setting(value: result[str]) -> result[int] {
@@ -408,6 +430,10 @@ test "commands, settings and piece sizes" {
     expect_eq(setting("X", ok("0"), 7), err("X: must be a positive integer"));
     expect_eq(setting("X", ok("-5"), 7), err("X: must be a positive integer"));
     expect_eq(setting("X", ok("soon"), 7), err("X: must be a positive integer"));
+    expect_eq(switch_setting("X", err("not set")), ok(false));
+    expect_eq(switch_setting("X", ok("1")), ok(true));
+    expect_eq(switch_setting("X", ok("0")), ok(false));
+    expect_eq(switch_setting("X", ok("yes")), err("X: must be 0 or 1"));
     expect_eq(port_setting(err("not set")), ok(0));
     expect_eq(port_setting(ok("6881")), ok(6881));
     expect_eq(port_setting(ok("65535")), ok(65535));
