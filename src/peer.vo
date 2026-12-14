@@ -20,14 +20,13 @@ export record Settings {
     timeout_ms: int;
 }
 
-variant Sock {
-    dialed(tcp.Conn[uses net]);
-    accepted(tcp.Conn[uses serve]);
-}
+# The longest a step waits for something to read or accept, so that timeouts, requests after a BUSY
+# and announces are never late by more.
+const wait_ms = 100;
 
 # A connection and the length of the frame body it waits for (0: a frame header).
 record Wire {
-    sock: Sock;
+    sock: tcp.Conn[uses net, serve];
     want: int;
 }
 
@@ -139,8 +138,7 @@ fn assemble(p: Peer) -> result[void] uses Disk {
     for i in 0..p.c.n {
         try fs.append_bytes(whole, try fs.read_bytes(store.part_path(p.name, i)));
     }
-    try fs.delete_tree(store.file_path(p.name));
-    try fs.rename(whole, store.file_path(p.name));
+    try fs.replace_file(whole, store.file_path(p.name));
     try fs.delete_tree(store.parts_dir(p.name));
     set p.assembled = true;
     return ok();
@@ -162,11 +160,9 @@ fn piece_frame(p: Peer, i: int) -> bytes uses file.read {
     }
 }
 
+# Lets the protocol ask for pieces and announces when it is time, then sleeps until a connection has
+# something to read or another is waiting (at most wait_ms) and handles those.
 fn step(p: Peer) -> result[void] uses clock, random, Disk, Net {
-    accept_one(p);
-    for id in keys(p.wires) {
-        try poll(p, id);
-    }
     try perform(p, core.tick(p.c, now_ms(), random_int(0, 2147483647)));
     if not p.assembled and core.complete(p.c) {
         try assemble(p);
@@ -174,6 +170,17 @@ fn step(p: Peer) -> result[void] uses clock, random, Disk, Net {
     }
     if now_ms() >= p.next_announce {
         announce(p);
+    }
+    let ids = keys(p.wires);
+    let ready = value_or(
+        tcp.wait(map(ids, fn(id) => p.wires[id].sock), [p.listener], wait_ms),
+        new tcp.Ready { conns: [], listeners: [] }
+    );
+    if len(ready.listeners) > 0 {
+        accept_one(p);
+    }
+    for k in ready.conns {
+        try poll(p, ids[k]);
     }
     return ok();
 }
@@ -184,7 +191,7 @@ fn accept_one(p: Peer) uses Net {
             if len(p.c.links) >= core.max_links {
                 tcp.close_conn(conn);
             } else {
-                add_link(p, Sock.accepted(conn), 0);
+                add_link(p, conn, 0);
             }
         }
         case err(_) {
@@ -192,7 +199,7 @@ fn accept_one(p: Peer) uses Net {
     }
 }
 
-fn add_link(p: Peer, s: Sock, port: int) uses Net {
+fn add_link(p: Peer, s: tcp.Conn[uses net, serve], port: int) uses Net {
     let id = p.next_id;
     set p.next_id = id + 1;
     set p.wires[id] = new Wire { sock: s, want: 0 };
@@ -228,37 +235,23 @@ fn poll(p: Peer, id: int) -> result[void] uses clock, Disk, Net {
 # The next whole frame, err("wait") when it has not all come, or another err when the connection must close.
 fn next_frame(w: Wire, piece_size: int) -> result[wire.Frame] uses Net {
     if w.want == 0 {
-        let head = try map_err(read_exact(w.sock, 4, 1), wait_or_close);
+        let head = try map_err(tcp.read_exact(w.sock, 4, 1), wait_or_close);
         let n = bytes.to_uint_be(head, 0, 4);
         if not wire.valid_length(n, piece_size) {
             return err("bad length");
         }
         set w.want = n;
     }
-    let body = try map_err(read_exact(w.sock, w.want, 1), wait_or_close);
+    let body = try map_err(tcp.read_exact(w.sock, w.want, 1), wait_or_close);
     set w.want = 0;
     return ok(new wire.Frame { kind: body[0], payload: slice(body, 1, len(body)) });
 }
 
 fn wait_or_close(e: tcp.TcpError) -> str {
-    match e {
-        case timed_out {
-            return "wait";
-        }
-        case
-            refused,
-            closed,
-            not_found,
-            unreachable,
-            tls(_),
-            in_use,
-            too_large,
-            too_many,
-            invalid(_),
-            other(_) {
-            return tcp.tcp_error_text(e);
-        }
+    if e == tcp.TcpError.timed_out {
+        return "wait";
     }
+    return tcp.tcp_error_text(e);
 }
 
 # Does what the protocol asked, in order: a piece is on disk before the HAVEs after it are sent.
@@ -286,7 +279,7 @@ fn act(p: Peer, o: state.Out) uses Net {
     match o {
         case send(s) {
             if has(p.wires, s.link) {
-                match write_all(p.wires[s.link].sock, s.data) {
+                match tcp.write_all(p.wires[s.link].sock, s.data, 5000) {
                     case ok() {
                     }
                     case err(_) {
@@ -306,7 +299,7 @@ fn act(p: Peer, o: state.Out) uses Net {
 fn close_link(p: Peer, id: int) {
     core.drop(p.c, id);
     if has(p.wires, id) {
-        close_sock(p.wires[id].sock);
+        tcp.close_conn(p.wires[id].sock);
         remove(p.wires, id);
     }
 }
@@ -363,42 +356,9 @@ fn post_announce(p: Peer, stopped: bool) -> result[Listing] uses Net {
 fn dial(p: Peer, port: int) uses Net {
     match tcp.connect("127.0.0.1", port, 1000) {
         case ok(conn) {
-            add_link(p, Sock.dialed(conn), port);
+            add_link(p, conn, port);
         }
         case err(_) {
-        }
-    }
-}
-
-fn read_exact(s: Sock, n: int, timeout_ms: int) -> result[bytes, tcp.TcpError] uses Net {
-    match s {
-        case dialed(c) {
-            return tcp.read_exact(c, n, timeout_ms);
-        }
-        case accepted(c) {
-            return tcp.read_exact(c, n, timeout_ms);
-        }
-    }
-}
-
-fn write_all(s: Sock, data: bytes) -> result[void, tcp.TcpError] uses Net {
-    match s {
-        case dialed(c) {
-            return tcp.write_all(c, data, 5000);
-        }
-        case accepted(c) {
-            return tcp.write_all(c, data, 5000);
-        }
-    }
-}
-
-fn close_sock(s: Sock) {
-    match s {
-        case dialed(c) {
-            tcp.close_conn(c);
-        }
-        case accepted(c) {
-            tcp.close_conn(c);
         }
     }
 }

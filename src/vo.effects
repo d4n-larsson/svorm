@@ -69,7 +69,6 @@ peer.vo:announce uses net("127.0.0.1"), clock, serve("0")
 peer.vo:announce_body pure
 peer.vo:assemble uses file.read("data/"), file.write("data/"), file.delete("data/")
 peer.vo:close_link pure
-peer.vo:close_sock pure
 peer.vo:dial uses net("127.0.0.1"), serve("0")
 peer.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
 peer.vo:next_frame uses net("127.0.0.1"), serve("0")
@@ -79,13 +78,11 @@ peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/
 peer.vo:piece_frame uses file.read
 peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, serve("0")
 peer.vo:post_announce uses net("127.0.0.1"), serve("0")
-peer.vo:read_exact uses net("127.0.0.1"), serve("0")
 peer.vo:read_piece uses file.read
 peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
 peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
 peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
 peer.vo:wait_or_close pure
-peer.vo:write_all uses net("127.0.0.1"), serve("0")
 rarest.vo:holders pure
 rarest.vo:pick pure
 rarest.vo:prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" pure
