@@ -1,0 +1,68 @@
+# swarm
+
+Peer-to-peer file sharing in the vo language, in the style of
+BitTorrent. `make` cuts a file into pieces and writes a swarm file with their SHA-256 hashes. A tracker
+tells peers about each other. Peers download the pieces they lack from several peers at once (rarest
+first), check every piece against its hash, ban peers that send bad data, and keep serving once they
+have the whole file.
+
+The full behaviour, wire protocol included, is in [docs/SPEC.md](docs/SPEC.md).
+
+## Usage
+
+Every command works in the current directory's `data/`.
+
+```sh
+vo run src/main.vo -- make NAME [PIECE_SIZE]   # data/NAME -> data/NAME.swarm, prints the swarm id
+vo run src/main.vo -- tracker                  # HTTP tracker on 127.0.0.1:18480
+vo run src/main.vo -- peer NAME                # share data/NAME using data/NAME.swarm
+```
+
+`PIECE_SIZE` is a power of two from 16384 to 1048576 (default 262144). Two settings come from the
+environment:
+
+| Variable | Used by | Default |
+|---|---|---|
+| `SWARM_ANNOUNCE_MS` | tracker: how often peers announce | `30000` |
+| `SWARM_REQUEST_TIMEOUT_MS` | peer: how long a request may wait | `10000` |
+
+### Example
+
+```sh
+vo run src/main.vo -- tracker &
+
+mkdir -p seed/data && cp big.iso seed/data/
+(cd seed && vo run ../src/main.vo -- make big.iso && vo run ../src/main.vo -- peer big.iso) &
+
+mkdir -p get/data && cp seed/data/big.iso.swarm get/data/
+(cd get && vo run ../src/main.vo -- peer big.iso)   # data/big.iso appears once every piece is in
+```
+
+## Building a binary
+
+```sh
+voke build        # build/swarm, rebuilt only when a source changes
+./build/swarm peer NAME
+```
+
+## Layout
+
+| File | What |
+|---|---|
+| `src/main.vo` | command line, settings, `make` |
+| `src/manifest.vo` | swarm files: build, encode, parse and check |
+| `src/wire.vo` | frames and BITFIELDs |
+| `src/rarest.vo` | rarest-first piece choice |
+| `src/core.vo` | the peer protocol as pure state: frames in, actions out |
+| `src/peer.vo` | the peer's TCP loop, disk and tracker announces |
+| `src/store.vo` | where pieces live on disk |
+| `src/tracker.vo` | the tracker's HTTP routes |
+
+## Checks
+
+```sh
+vo check src/main.vo                       # no errors, no warnings
+vo fmt --check src
+vo test src/main.vo                        # add --mutate for mutation testing
+VO=$(which vo) python3 docs/acceptance/check.py
+```
