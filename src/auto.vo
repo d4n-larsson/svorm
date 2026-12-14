@@ -15,7 +15,7 @@ export record Looked {
 # The files and the NAMEs of the swarm files in data/.
 export fn look(now: int) -> result[Looked] uses file.read {
     let out = new Looked { files: [], swarm_files: [] };
-    for e in try fs.list_dir("data/") {
+    for e in try fs.list_dir(store.root()) {
         let name = slice(e.name, 0, max(0, len(e.name) - 6));
         match e.info {
             case file(n) {

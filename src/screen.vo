@@ -83,6 +83,11 @@ fn frame(
         let s = swarms[0];
         set lines = detail.render(d.started, s.meter, s.c, s.name, now, z.rows, z.columns);
     }
+    return as_screen(lines);
+}
+
+# Lines as one write: every row from the top, each cleared to its end.
+export fn as_screen(lines: list[str]) -> str {
     let out = new list[str];
     for i, line in lines {
         push(out, paint.esc + str(i + 1) + ";1H" + line + paint.esc + "0m" + paint.esc + "K");
@@ -273,7 +278,7 @@ test "one screen, exactly" {
     expect_eq(map(detail.render(d.started, m, c, "f.bin", 5000, 20, 72), paint.plain), [
         " svorm  f.bin                                         downloading 50.0% ",
         "",
-        " File      data/f.bin  64.0 KiB in 4 pieces of 16.0 KiB",
+        " File      ~/svorm/f.bin  64.0 KiB in 4 pieces of 16.0 KiB",
         " Progress  ███████████░░░░░░░░░░░ 50.0%  32.0 KiB of 64.0 KiB",
         " Speed     ↓ 9.8 KiB/s  ↑ 875 B/s   total ↓ 39.1 KiB ↑ 3.4 KiB",
         " Tracker   3 other peers in the swarm  next announce in 25s",

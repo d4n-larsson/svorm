@@ -14,7 +14,6 @@ import screen;
 import shares;
 import state;
 import std.bytes;
-import std.fs;
 import std.http;
 import std.option;
 import std.tcp;
@@ -53,7 +52,7 @@ const accept_ms = 1;
 # The most connections over all swarms: tcp.wait takes 256 at most, the listener included.
 const max_wires = 250;
 
-record Peer {
+export record Peer {
     # The swarms by a key of their own, as those of shares come and go.
     swarms: map[int, swarm.Swarm];
     next_swarm: int;
@@ -73,6 +72,15 @@ record Peer {
 # Runs the peer until SIGTERM or Ctrl-C, then tells the trackers it leaves.
 export fn run(st: Settings) -> result[void]
     uses console, clock, random, entropy, swarm.Disk, swarm.Net {
+    let p = try start(st);
+    screen.start(p.display);
+    let r = serve(p);
+    screen.stop(p.display);
+    return r;
+}
+
+# A peer listening, with its swarm files and shares open.
+export fn start(st: Settings) -> result[Peer] uses clock, entropy, swarm.Disk, swarm.Net {
     let id = try identity.load();
     let tls = try http.tls(format("0.0.0.0:{}", st.port), id.certificate, id.key);
     let l = try map_err(
@@ -104,10 +112,7 @@ export fn run(st: Settings) -> result[void]
             try swarm.open(m, file, store.parts_dir(m.name), l.port, st.timeout_ms, now_ms())
         );
     }
-    screen.start(p.display);
-    let r = serve(p);
-    screen.stop(p.display);
-    return r;
+    return ok(p);
 }
 
 fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm.Net {
@@ -115,6 +120,11 @@ fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm
         try step(p);
         screen.draw(p.display, all_swarms(p), items(p), p.listener.port, now_ms());
     }
+    return leave_all(p);
+}
+
+# Tells the trackers the peer leaves, and closes its connections.
+export fn leave_all(p: Peer) -> result[void] uses swarm.Net {
     for s in all_swarms(p) {
         swarm.leave(s, p.pin);
     }
@@ -127,7 +137,7 @@ fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm
 
 # Lets the protocol of each swarm ask for blocks, announces and dials when it is time, then sleeps until
 # a connection has something to read or another is waiting (at most wait_ms) and handles those.
-fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
+export fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
     if p.watch and now_ms() >= p.next_watch {
         set p.next_watch = now_ms() + watch_ms;
         watch_data(p);
@@ -176,7 +186,7 @@ fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
 }
 
 # The lines of the screen: each share, then each file shared on its own.
-fn items(p: Peer) -> list[item.Item] {
+export fn items(p: Peer) -> list[item.Item] {
     return item.lines_of(p.folders, p.swarms);
 }
 
@@ -221,7 +231,7 @@ fn add_new(p: Peer, opened: result[swarm.Swarm]) {
     }
 }
 
-fn all_swarms(p: Peer) -> list[swarm.Swarm] {
+export fn all_swarms(p: Peer) -> list[swarm.Swarm] {
     return map(keys(p.swarms), fn(k) => p.swarms[k]);
 }
 
@@ -239,14 +249,7 @@ fn drop_swarm(p: Peer, k: int) uses swarm.Disk, swarm.Net {
             close_link(p, id);
         }
     }
-    let s = p.swarms[k];
-    swarm.leave(s, p.pin);
-    if s.parts != "" {
-        match fs.delete_tree(s.parts) {
-            case ok(), err(_) {
-            }
-        }
-    }
+    swarm.discard(p.swarms[k], p.pin);
     remove(p.swarms, k);
 }
 

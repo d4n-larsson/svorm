@@ -7,42 +7,42 @@ Everything a program needs to drive svorm, on one page. The whole site is also o
 
 ```console
 $ svorm tracker &                         # port 18480, every interface
-$ svorm peer > /dev/null &                # shares data/ and watches it; draws nothing on a pipe
-$ cp FILE data/                           # shared within ~10 s, offered to the catalog
+$ svorm peer > /dev/null &                # shares ~/svorm/ and watches it; draws nothing on a pipe
+$ cp FILE ~/svorm/                           # shared within ~10 s, offered to the catalog
 $ svorm files                             # NAME SIZE PEERS ID, one line each; "no files" for none
-$ svorm get NAME                          # data/NAME.swarm; the running peer downloads data/NAME
-$ test -f data/NAME && echo complete      # data/NAME exists only when whole and checked
+$ svorm get NAME                          # ~/svorm/NAME.swarm; the running peer downloads ~/svorm/NAME
+$ test -f ~/svorm/NAME && echo complete      # ~/svorm/NAME exists only when whole and checked
 $ curl -s localhost:18480/swarms/ID       # {"peers": [{"ip", "port", "pin", "left"}...]}
 $ kill $!                                 # SIGTERM: the peer tells the tracker and stops
 ```
 
 - **Decide by exit status.** 0 done or stopped by a signal, 1 an error (one line `error: ...` on
   stderr), 2 a wrong command line (usage on stderr).
-- **Everything is in `data/`** of the directory a command runs in: `NAME`, `NAME.swarm`,
+- **Everything is in `~/svorm/`** of `$HOME`: `NAME`, `NAME.swarm`,
   `.NAME.parts/` while a file is incomplete, and `.svorm-peer/` with the peer's certificate (its
   identity; peers talk over TLS, pinned to it). Run each peer of one machine in its own directory.
-- **Completion:** `data/NAME` appears only when every piece is in and checked; `left` in the tracker's
+- **Completion:** `~/svorm/NAME` appears only when every piece is in and checked; `left` in the tracker's
   listing is 0 for a peer that has the whole file.
 - **Restarting is safe,** `kill -9` included: a piece is on disk before it is announced, and a peer
   checks what it has at start.
-- **A share is in step** when `data/NAME/.svorm/index.json` has the tracker's version
-  (`GET /shares/KEY/version`) and every file of the index is in `data/NAME/`. A follower leaves alone
+- **A share is in step** when `~/svorm/NAME/.svorm/index.json` has the tracker's version
+  (`GET /shares/KEY/version`) and every file of the index is in `~/svorm/NAME/`. A follower leaves alone
   any file it did not put there.
 - **No output to parse while running:** the peer's screen is drawn only on a terminal. Use the tracker's
-  `GET /swarms/ID` and the files in `data/`.
+  `GET /swarms/ID` and the files in `~/svorm/`.
 
 ## Commands
 
 | Command | Does |
 |---|---|
-| `svorm make NAME [PIECE_SIZE]` | writes `data/NAME.swarm` for `data/NAME`, prints the id |
+| `svorm make NAME [PIECE_SIZE]` | writes `~/svorm/NAME.swarm` for `~/svorm/NAME`, prints the id |
 | `svorm tracker` | the tracker, until SIGTERM |
-| `svorm peer [NAME...]` | shares the NAMEs (swarm files or shares), or everything in `data/` and watches it, until SIGTERM |
+| `svorm peer [NAME...]` | shares the NAMEs (swarm files or shares), or everything in `~/svorm/` and watches it, until SIGTERM |
 | `svorm files` | the tracker's catalog, one line per file |
-| `svorm get NAME` | writes `data/NAME.swarm` from the catalog (NAME or id) |
-| `svorm make NAME` | writes `data/NAME.swarm` by hand; stdout: the swarm id |
-| `svorm share NAME` | makes `data/NAME/` a share owned here; stdout: its link `svorm:KEY@TRACKER` |
-| `svorm follow LINK NAME` | makes `data/NAME/` follow LINK; `peer` then keeps it in step |
+| `svorm get NAME` | writes `~/svorm/NAME.swarm` from the catalog (NAME or id) |
+| `svorm make NAME` | writes `~/svorm/NAME.swarm` by hand; stdout: the swarm id |
+| `svorm share NAME` | makes `~/svorm/NAME/` a share owned here; stdout: its link `svorm:KEY@TRACKER` |
+| `svorm follow LINK NAME` | makes `~/svorm/NAME/` follow LINK; `peer` then keeps it in step |
 | `svorm version` | `svorm VERSION` |
 
 | Variable | For | Default |
@@ -56,12 +56,12 @@ $ kill $!                                 # SIGTERM: the peer tells the tracker 
 
 | stderr | Means |
 |---|---|
-| `error: cannot read data/NAME: no such file` | `make` without the file in `data/` |
+| `error: cannot read ~/svorm/NAME: no such file` | `make` without the file in `~/svorm/` |
 | `error: bad piece size: N (...)` | PIECE_SIZE is not a power of two from 16384 to 1048576 |
 | `error: the tracker has no file NAME` | `get` of a name the catalog does not have |
 | `error: NAME is several files: svorm get ID with one of ...` | `get` of a name several files have |
 | `error: a link is svorm:KEY@TRACKER, ...` | a bad LINK |
-| `error: data/NAME is another share already` | `follow` into a folder that follows another share |
+| `error: ~/svorm/NAME is another share already` | `follow` into a folder that follows another share |
 | `error: NAME is named twice` | the same NAME twice |
 | `error: A and B are the same swarm` | two swarm files with one id |
 | `error: NAME: swarm file: ...` | a swarm file that does not check out |

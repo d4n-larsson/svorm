@@ -1,0 +1,387 @@
+# The app's state as the keys change it: which view, what is selected, what is being typed. What the
+# keys ask the peer to do comes back as a list of Do; app.vo does it.
+import std.terminal;
+
+export const files_view = 0;
+export const browse_view = 1;
+export const shares_view = 2;
+export const settings_view = 3;
+export const views = 4;
+
+# The rows of Settings.
+export const tracker_row = 0;
+export const port_row = 1;
+export const run_tracker_row = 2;
+
+# What a line being typed is for.
+export variant Typing {
+    none;
+    filter;
+    tracker;
+    port;
+    share_name;
+    link;
+    follow_name;
+}
+
+export record Ui {
+    view: int;
+    # The selected row of each view.
+    selected: list[int];
+    detail: bool;
+    help: bool;
+    typing: Typing;
+    line: str;
+    # The link typed, while the name to follow it into is asked.
+    link: str;
+    filter: str;
+    message: str;
+    quit: bool;
+}
+
+export variant Do {
+    # Get the file on this row of Browse.
+    get(int);
+    share(str);
+    follow {
+        link: str;
+        name: str;
+    }
+    tracker(str);
+    port(str);
+    toggle_tracker;
+    refresh;
+    # Show the link of the share on this row of Shares.
+    show_link(int);
+}
+
+export fn new_ui() -> Ui {
+    return new Ui {
+        view: files_view,
+        selected: [0, 0, 0, 0],
+        detail: false,
+        help: false,
+        typing: Typing.none,
+        line: "",
+        link: "",
+        filter: "",
+        message: "",
+        quit: false
+    };
+}
+
+# A key pressed, with the number of rows each view has now; what it asks the peer to do.
+@spec("app/edit", "app/keys")
+export fn on_key(u: Ui, k: terminal.Key, rows: list[int]) -> list[Do] {
+    set u.message = "";
+    if u.help {
+        set u.help = false;
+        return [];
+    }
+    if u.typing != Typing.none {
+        return on_typing(u, k);
+    }
+    match k {
+        case tab, right {
+            set u.view = (u.view + 1) % views;
+            set u.detail = false;
+        }
+        case left {
+            set u.view = (u.view + views - 1) % views;
+            set u.detail = false;
+        }
+        case up, down, page_up, page_down, home, end {
+            set u.selected[u.view] = moved(u.selected[u.view], k, rows[u.view]);
+        }
+        case text(t) {
+            return on_text(u, t);
+        }
+        case enter {
+            return on_enter(u, rows);
+        }
+        case escape {
+            set u.detail = false;
+            if u.view == browse_view {
+                set u.filter = "";
+            }
+        }
+        case ctrl(c) {
+            if c == "r" and u.view == browse_view {
+                return [Do.refresh];
+            }
+        }
+        case backspace, insert, delete, f(_), unknown(_) {
+        }
+    }
+    return [];
+}
+
+fn on_text(u: Ui, t: str) -> list[Do] {
+    if t >= "1" and t <= "4" and len(t) == 1 {
+        set u.view = value_or(parse_int(t), 1) - 1;
+        set u.detail = false;
+    } else if t == "?" {
+        set u.help = true;
+    } else if t == "q" {
+        set u.quit = true;
+    } else if t == "/" and u.view == browse_view {
+        start(u, Typing.filter, u.filter);
+    } else if t == "n" and u.view == shares_view {
+        start(u, Typing.share_name, "");
+    } else if t == "f" and u.view == shares_view {
+        start(u, Typing.link, "");
+    }
+    return [];
+}
+
+fn on_enter(u: Ui, rows: list[int]) -> list[Do] {
+    let s = u.selected[u.view];
+    if rows[u.view] == 0 and u.view != settings_view {
+        return [];
+    }
+    if u.view == files_view {
+        set u.detail = true;
+    } else if u.view == browse_view {
+        return [Do.get(s)];
+    } else if u.view == shares_view {
+        return [Do.show_link(s)];
+    } else if s == tracker_row {
+        start(u, Typing.tracker, "");
+    } else if s == port_row {
+        start(u, Typing.port, "");
+    } else if s == run_tracker_row {
+        return [Do.toggle_tracker];
+    }
+    return [];
+}
+
+fn start(u: Ui, t: Typing, line: str) {
+    set u.typing = t;
+    set u.line = line;
+}
+
+# A key while a line is typed.
+@spec("app/edit")
+fn on_typing(u: Ui, k: terminal.Key) -> list[Do] {
+    match k {
+        case text(t) {
+            set u.line = u.line + t;
+        }
+        case backspace {
+            set u.line = without_last(u.line);
+        }
+        case escape {
+            set u.typing = Typing.none;
+            set u.line = "";
+        }
+        case enter {
+            return typed(u);
+        }
+        case
+            tab,
+            left,
+            right,
+            up,
+            down,
+            page_up,
+            page_down,
+            home,
+            end,
+            insert,
+            delete,
+            f(_),
+            ctrl(_),
+            unknown(_) {
+        }
+    }
+    return [];
+}
+
+# The line typed is done: what it was for.
+fn typed(u: Ui) -> list[Do] {
+    let line = u.line;
+    let was = u.typing;
+    set u.typing = Typing.none;
+    set u.line = "";
+    match was {
+        case filter {
+            set u.filter = line;
+            set u.selected[browse_view] = 0;
+        }
+        case tracker {
+            return [Do.tracker(line)];
+        }
+        case port {
+            return [Do.port(line)];
+        }
+        case share_name {
+            return [Do.share(line)];
+        }
+        case link {
+            set u.link = line;
+            start(u, Typing.follow_name, "");
+        }
+        case follow_name {
+            return [Do.follow { link: u.link, name: line }];
+        }
+        case none {
+        }
+    }
+    return [];
+}
+
+fn without_last(s: str) -> str {
+    let cs = chars(s);
+    return join(slice(cs, 0, max(0, len(cs) - 1)), "");
+}
+
+# The selection after a moving key, within the rows there are.
+fn moved(at: int, k: terminal.Key, rows: int) -> int {
+    var to = at;
+    match k {
+        case up {
+            set to = at - 1;
+        }
+        case down {
+            set to = at + 1;
+        }
+        case page_up {
+            set to = at - 10;
+        }
+        case page_down {
+            set to = at + 10;
+        }
+        case home {
+            set to = 0;
+        }
+        case end {
+            set to = rows - 1;
+        }
+        case
+            text(_),
+            enter,
+            tab,
+            backspace,
+            escape,
+            left,
+            right,
+            insert,
+            delete,
+            f(_),
+            ctrl(_),
+            unknown(_) {
+        }
+    }
+    return max(0, min(to, rows - 1));
+}
+
+# The selection of each view kept within the rows it has now.
+export fn clamp(u: Ui, rows: list[int]) {
+    for v in 0..views {
+        set u.selected[v] = max(0, min(u.selected[v], rows[v] - 1));
+    }
+}
+
+fn text_key(s: str) -> terminal.Key {
+    return terminal.Key.text(s);
+}
+
+@spec("app/keys")
+test "keys change the view, move the selection, and ask for what the view does" {
+    let u = new_ui();
+    let rows = [3, 5, 2, 3];
+    expect_eq(on_key(u, terminal.Key.tab, rows), []);
+    expect_eq(u.view, browse_view);
+    let _ = on_key(u, terminal.Key.left, rows);
+    let _ = on_key(u, terminal.Key.left, rows);
+    expect_eq(u.view, settings_view);
+    let _ = on_key(u, text_key("1"), rows);
+    expect_eq(u.view, files_view);
+    let _ = on_key(u, terminal.Key.down, rows);
+    let _ = on_key(u, terminal.Key.down, rows);
+    let _ = on_key(u, terminal.Key.down, rows);
+    expect_eq(u.selected[files_view], 2);
+    let _ = on_key(u, terminal.Key.home, rows);
+    expect_eq(u.selected[files_view], 0);
+    let _ = on_key(u, terminal.Key.end, rows);
+    expect_eq(u.selected[files_view], 2);
+    let _ = on_key(u, terminal.Key.up, rows);
+    expect_eq(u.selected[files_view], 1);
+    let _ = on_key(u, terminal.Key.enter, rows);
+    expect(u.detail);
+    let _ = on_key(u, terminal.Key.escape, rows);
+    expect(not u.detail);
+    let _ = on_key(u, text_key("2"), rows);
+    let _ = on_key(u, terminal.Key.page_down, rows);
+    expect_eq(u.selected[browse_view], 4);
+    expect_eq(on_key(u, terminal.Key.enter, rows), [Do.get(4)]);
+    expect_eq(on_key(u, terminal.Key.ctrl("r"), rows), [Do.refresh]);
+    let _ = on_key(u, text_key("3"), rows);
+    expect_eq(on_key(u, terminal.Key.enter, rows), [Do.show_link(0)]);
+    let _ = on_key(u, text_key("4"), rows);
+    let _ = on_key(u, terminal.Key.end, rows);
+    expect_eq(on_key(u, terminal.Key.enter, rows), [Do.toggle_tracker]);
+    let _ = on_key(u, text_key("?"), rows);
+    expect(u.help);
+    let _ = on_key(u, text_key("q"), rows);
+    expect(not u.help and not u.quit);
+    let _ = on_key(u, text_key("q"), rows);
+    expect(u.quit);
+    let empty = new_ui();
+    expect_eq(on_key(empty, text_key("2"), [0, 0, 0, 3]), []);
+    expect_eq(on_key(empty, terminal.Key.enter, [0, 0, 0, 3]), []);
+    set u.selected = [9, 9, 9, 9];
+    clamp(u, [3, 0, 2, 3]);
+    expect_eq(u.selected, [2, 0, 1, 2]);
+}
+
+@spec("app/edit", "app/keys")
+test "lines are typed for a filter, a share, a link and the settings" {
+    let u = new_ui();
+    let rows = [0, 5, 2, 3];
+    let _ = on_key(u, text_key("2"), rows);
+    let _ = on_key(u, text_key("/"), rows);
+    expect_eq(u.typing, Typing.filter);
+    for t in ["d", "e", "x"] {
+        let _ = on_key(u, text_key(t), rows);
+    }
+    let _ = on_key(u, terminal.Key.backspace, rows);
+    expect_eq(u.line, "de");
+    let _ = on_key(u, text_key("q"), rows);
+    expect(not u.quit);
+    let _ = on_key(u, terminal.Key.enter, rows);
+    expect_eq([u.filter, u.line], ["deq", ""]);
+    let _ = on_key(u, text_key("/"), rows);
+    expect_eq(u.line, "deq");
+    let _ = on_key(u, terminal.Key.escape, rows);
+    expect_eq(u.filter, "deq");
+    let _ = on_key(u, terminal.Key.escape, rows);
+    expect_eq(u.filter, "");
+    let _ = on_key(u, text_key("3"), rows);
+    let _ = on_key(u, text_key("n"), rows);
+    let _ = on_key(u, text_key("photos"), rows);
+    expect_eq(on_key(u, terminal.Key.enter, rows), [Do.share("photos")]);
+    let _ = on_key(u, text_key("f"), rows);
+    let _ = on_key(u, text_key("svorm:ab@http://x"), rows);
+    expect_eq(on_key(u, terminal.Key.enter, rows), []);
+    expect_eq(u.typing, Typing.follow_name);
+    let _ = on_key(u, text_key("music"), rows);
+    expect_eq(on_key(u, terminal.Key.enter, rows), [
+        Do.follow { link: "svorm:ab@http://x", name: "music" }
+    ]);
+    let _ = on_key(u, text_key("4"), rows);
+    let _ = on_key(u, terminal.Key.enter, rows);
+    expect_eq(u.typing, Typing.tracker);
+    let _ = on_key(u, text_key("http://10.0.0.1:18480"), rows);
+    expect_eq(on_key(u, terminal.Key.enter, rows), [Do.tracker("http://10.0.0.1:18480")]);
+    let _ = on_key(u, terminal.Key.down, rows);
+    let _ = on_key(u, terminal.Key.enter, rows);
+    let _ = on_key(u, text_key("6881"), rows);
+    expect_eq(on_key(u, terminal.Key.enter, rows), [Do.port("6881")]);
+    let _ = on_key(u, terminal.Key.enter, rows);
+    let _ = on_key(u, text_key("ö"), rows);
+    let _ = on_key(u, terminal.Key.backspace, rows);
+    expect_eq(u.line, "");
+    let _ = on_key(u, terminal.Key.escape, rows);
+    expect_eq(u.typing, Typing.none);
+}

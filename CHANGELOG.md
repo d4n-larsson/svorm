@@ -3,6 +3,18 @@
 Each release's section is its notes on GitHub. Binaries for Linux on x86-64, ARM64 and RISC-V 64 are
 on each [release](https://github.com/d4n-larsson/svorm/releases), with `SHA256SUMS`.
 
+## Unreleased
+
+- **The app.** `svorm` with no command opens full screen: Files (what you share and get, with each
+  file's details), Browse (the tracker's catalog: `/` filters, Enter gets), Shares (`n` makes one, `f`
+  follows a link) and Settings (the tracker, the port, and *run a tracker here*). Without a terminal it
+  runs as `svorm peer`.
+- **`~/svorm/`.** Everything lives in `~/svorm/` under the home directory instead of `./data/`, so svorm
+  works from anywhere. Move the files of `./data/` to `~/svorm/` once. The peer's certificate is in
+  `~/svorm/.svorm/`.
+- **Settings are kept** in `~/svorm/.svorm/settings.json`; `SWARM_TRACKER` and `SWARM_PORT` count
+  instead when set.
+
 ## 0.2.0
 
 - **Share by putting a file in `data/`.** `svorm peer` with no NAME watches `data/`: a new file is

@@ -1,0 +1,82 @@
+# The app's settings, kept in ~/svorm/.svorm/settings.json: the tracker, the port, and whether to run a
+# tracker here.
+import identity;
+import manifest;
+import std.bytes;
+import std.fs;
+import std.json;
+
+export record Prefs {
+    tracker: str;
+    port: int;
+    run_tracker: bool;
+}
+
+export fn defaults() -> Prefs {
+    return new Prefs { tracker: manifest.tracker_url, port: 0, run_tracker: false };
+}
+
+fn path() -> str {
+    return identity.dir() + "settings.json";
+}
+
+# The settings kept, or the defaults when there are none or they cannot be read.
+export fn load() -> Prefs uses file.read {
+    let kept: result[Prefs] = json.from_json(value_or(
+        json.parse_json(value_or(read_file(path()), "")),
+        json.Json.null
+    ));
+    return value_or(kept, defaults());
+}
+
+@spec("app/settings")
+export fn save(p: Prefs) -> result[void] uses file.write {
+    try fs.make_dir(identity.dir());
+    return fs.write_atomic(path(), bytes.from_text(json.encode(p)));
+}
+
+# The settings with a tracker typed in, or why it is refused.
+@spec("app/settings")
+export fn with_tracker(p: Prefs, url: str) -> result[Prefs] {
+    let checked = try manifest.check_tracker(url);
+    let out = clone(p);
+    set out.tracker = checked;
+    return ok(out);
+}
+
+# The settings with a port typed in (empty: a free port), or why it is refused.
+@spec("app/settings")
+export fn with_port(p: Prefs, typed: str) -> result[Prefs] {
+    let out = clone(p);
+    if typed == "" {
+        set out.port = 0;
+        return ok(out);
+    }
+    let n = value_or(parse_int(typed), 0);
+    if n < 1 or n > 65535 {
+        return err("a port is 1 to 65535, or empty for a free one");
+    }
+    set out.port = n;
+    return ok(out);
+}
+
+@spec("app/settings")
+test "settings are kept, and a bad tracker or port changes nothing"
+    uses file.read("home:svorm/"), file.write("home:svorm/") {
+    expect_eq(load(), defaults());
+    let p = value_or(with_tracker(defaults(), "http://192.168.1.10:18480"), defaults());
+    expect_eq(p.tracker, "http://192.168.1.10:18480");
+    expect(with_tracker(p, "ftp://x") != ok(p));
+    expect_eq(with_port(p, "6881"), ok(new Prefs {
+        tracker: p.tracker,
+        port: 6881,
+        run_tracker: false
+    }));
+    expect_eq(with_port(p, ""), ok(p));
+    expect_eq(with_port(p, "0"), err("a port is 1 to 65535, or empty for a free one"));
+    expect_eq(with_port(p, "70000"), err("a port is 1 to 65535, or empty for a free one"));
+    expect_eq(with_port(p, "x"), err("a port is 1 to 65535, or empty for a free one"));
+    set p.run_tracker = true;
+    expect_eq(save(p), ok());
+    expect_eq(load(), p);
+}

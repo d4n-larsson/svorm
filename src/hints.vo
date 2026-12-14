@@ -1,0 +1,74 @@
+# What the app's screen says about keys: the keys of each view, the help, and what a line typed is for.
+import detail;
+import paint;
+import ui;
+
+export fn help_lines(cols: int) -> list[str] {
+    let lines = [
+        " Keys",
+        "",
+        "   Tab ← → 1-4       change the view",
+        "   ↑ ↓ PgUp PgDn     move the selection",
+        "   Home End          first, last",
+        "   Files    Enter    the file's details (Esc: back)",
+        "   Browse   Enter    get the file          /  filter by name    Ctrl-R  ask the tracker again",
+        "   Shares   n        make a share          f  follow a link     Enter   show the share's link",
+        "   Settings Enter    change the setting",
+        "   q                 quit (as Ctrl-C)",
+        "",
+        " Put files in ~/svorm/ to share them. Any key closes this."
+    ];
+    return map(
+        lines,
+        fn(l) => paint.paint([new paint.Span { style: detail.value_style, text: l }], cols)
+    );
+}
+
+export fn asked(t: ui.Typing) -> str {
+    match t {
+        case none {
+            return "";
+        }
+        case filter {
+            return "Filter:";
+        }
+        case tracker {
+            return "Tracker (http://HOST:PORT):";
+        }
+        case port {
+            return "Port (empty for a free one):";
+        }
+        case share_name {
+            return "Share the folder ~/svorm/";
+        }
+        case link {
+            return "Link to follow (svorm:…@…):";
+        }
+        case follow_name {
+            return "Into the folder ~/svorm/";
+        }
+    }
+}
+
+export fn keys_of(u: ui.Ui) -> str {
+    if u.typing != ui.Typing.none {
+        return "Enter done   Esc cancel   Backspace erase";
+    }
+    if u.help {
+        return "any key closes the keys";
+    }
+    let common = "Tab views   ? keys   q quit";
+    if u.view == ui.files_view {
+        if u.detail {
+            return "Esc back   " + common;
+        }
+        return "↑↓ select   Enter details   " + common;
+    }
+    if u.view == ui.browse_view {
+        return "↑↓ select   Enter get   / filter   Ctrl-R refresh   " + common;
+    }
+    if u.view == ui.shares_view {
+        return "↑↓ select   Enter link   n new share   f follow   " + common;
+    }
+    return "↑↓ select   Enter change   " + common;
+}

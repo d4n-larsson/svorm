@@ -1,14 +1,29 @@
 import manifest;
 import state;
+import std.fs;
+import std.text;
 
-# Where a swarm's file lives: data/NAME, only ever complete.
+# Where svorm keeps everything: ~/svorm/, under the home directory ($HOME).
+export fn root() -> str {
+    return value_or(fs.home_path("svorm/"), "svorm/");
+}
+
+# A path under root as a person reads it: ~/svorm/...
+export fn shown(path: str) -> str {
+    if text.starts_with(path, root()) {
+        return "~/svorm/" + slice(path, len(root()), len(path));
+    }
+    return path;
+}
+
+# Where a swarm's file lives: ~/svorm/NAME, only ever complete.
 export fn file_path(name: str) -> str {
-    return "data/" + name;
+    return root() + name;
 }
 
 # Where the pieces of a file not yet complete live, one file each. A NAME never starts with a dot.
 export fn parts_dir(name: str) -> str {
-    return "data/." + name + ".parts/";
+    return root() + "." + name + ".parts/";
 }
 
 # Where piece i waits in a parts directory.
@@ -66,8 +81,11 @@ test "the bytes left count the short last piece; pieces live beside the file" {
     set c.ours[1] = true;
     set c.ours[2] = true;
     expect_eq(left(c), 0);
-    expect_eq(part_path(parts_dir("f.bin"), 2), "data/.f.bin.parts/2");
+    expect_eq(part_path(parts_dir("f.bin"), 2), root() + ".f.bin.parts/2");
+    expect(text.ends_with(root(), "/svorm/"));
+    expect_eq(shown(root() + "a/b.txt"), "~/svorm/a/b.txt");
+    expect_eq(shown("/etc/x"), "/etc/x");
     expect_eq(parent("data/photos/2026/a.jpg"), "data/photos/2026");
     expect_eq(parent("a"), "");
-    expect_eq(file_path("f.bin"), "data/f.bin");
+    expect_eq(file_path("f.bin"), root() + "f.bin");
 }

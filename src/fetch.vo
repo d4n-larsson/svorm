@@ -68,11 +68,11 @@ export fn choose(files: list[tracker.FileInfo], wanted: str) -> result[tracker.F
 # Writes data/NAME.swarm for the file wanted, from the tracker; its NAME.
 @spec("cli")
 export fn get(url: str, wanted: str) -> result[str]
-    uses file.read("data/"), file.write("data/"), swarm.Net {
+    uses file.read("home:svorm/"), file.write("home:svorm/"), swarm.Net {
     let f = try choose(try catalog(url), wanted);
     let path = store.file_path(f.name);
     if try fs.info(path) != fs.Info.missing or try fs.info(path + ".swarm") != fs.Info.missing {
-        return err(path + " or " + path + ".swarm is there already");
+        return err(store.shown(path) + " or " + store.shown(path) + ".swarm is there already");
     }
     let r = try http.send("GET", url + "/files/" + f.id, [], "", 10000);
     if r.status != 200 {
@@ -82,7 +82,7 @@ export fn get(url: str, wanted: str) -> result[str]
     if m.id != f.id {
         return err("the tracker's swarm file is for another file");
     }
-    try fs.make_dir("data/");
+    try fs.make_dir(store.root());
     try fs.write_atomic(path + ".swarm", bytes.from_text(manifest.encode(m)));
     return ok(f.name);
 }

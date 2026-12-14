@@ -6,6 +6,7 @@ import std.crypto;
 import std.fs;
 import std.http;
 import std.json;
+import store;
 import swarm;
 
 # A file svorm hashed (the owner) or put in place (a follower): its size and time then, and its swarm id.
@@ -43,7 +44,7 @@ export record Folder {
 }
 
 export fn dir(name: str) -> str {
-    return "data/" + name + "/";
+    return store.root() + name + "/";
 }
 
 fn kept_dir(name: str) -> str {
@@ -69,7 +70,7 @@ export fn create_owner(name: str, tracker: str) -> result[str] uses entropy, swa
     let secret_path = kept_dir(name) + "secret";
     if try fs.info(secret_path) == fs.Info.missing {
         if is_share(name) {
-            return err("data/" + name + " follows a share already");
+            return err("~/svorm/" + name + " follows a share already");
         }
         let k = crypto.ed25519_keypair();
         try fs.make_dir(kept_dir(name));
@@ -87,10 +88,10 @@ export fn create_follower(name: str, link: str) -> result[void] uses swarm.Disk 
     let l = try share.parse_link(link);
     if is_share(name) {
         if (try read_kept(name)).key != l.key {
-            return err("data/" + name + " is another share already");
+            return err("~/svorm/" + name + " is another share already");
         }
         if try fs.info(kept_dir(name) + "secret") != fs.Info.missing {
-            return err("data/" + name + " is owned here: it cannot follow its own share");
+            return err("~/svorm/" + name + " is owned here: it cannot follow its own share");
         }
         return ok();
     }
@@ -103,7 +104,7 @@ fn read_kept(name: str) -> result[Kept] uses file.read {
     let source = try read_file(kept_dir(name) + "share.json");
     return map_err(
         json.from_json(try json.parse_json(source)),
-        fn(e) => "data/" + name + "/.svorm/share.json: " + e
+        fn(e) => "~/svorm/" + name + "/.svorm/share.json: " + e
     );
 }
 
@@ -115,10 +116,10 @@ export fn open(name: str) -> result[Folder] uses file.read {
         let hex = try read_file(kept_dir(name) + "secret");
         set secret = try map_err(
             bytes.from_hex(trim(hex)),
-            fn(e) => "data/" + name + "/.svorm/secret is not hex"
+            fn(e) => "~/svorm/" + name + "/.svorm/secret is not hex"
         );
         if bytes.to_hex(crypto.ed25519_public(secret)) != kept.key {
-            return err("data/" + name + "/.svorm/secret is not the share's");
+            return err("~/svorm/" + name + "/.svorm/secret is not the share's");
         }
     }
     let f = new Folder {

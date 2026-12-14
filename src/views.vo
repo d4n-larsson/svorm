@@ -1,0 +1,465 @@
+# The app's screen: a header of views and speeds, the view's list with the selected line, a line for
+# messages, a line being typed, and the keys.
+import detail;
+import hints;
+import item;
+import paint;
+import prefs;
+import std.text;
+import tracker;
+import ui;
+import units;
+
+fn tabs() -> list[str] {
+    return ["Files", "Browse", "Shares", "Settings"];
+}
+
+const selected_style = "48;2;59;66;82;38;2;236;239;244";
+
+# A share as Shares lists it.
+export record ShareRow {
+    name: str;
+    owner: bool;
+    version: int;
+    note: str;
+    link: str;
+}
+
+# What the screen shows.
+export record Model {
+    items: list[item.Item];
+    # The selected file's details, while they are shown.
+    detail: list[str];
+    catalog: list[tracker.FileInfo];
+    # Whether each file of the catalog is in ~/svorm/ already.
+    have: list[bool];
+    # Why the catalog could not be read, "" when it could.
+    catalog_problem: str;
+    shares: list[ShareRow];
+    prefs: prefs.Prefs;
+    tracker_running: bool;
+    port: int;
+    down_s: int;
+    up_s: int;
+}
+
+# How many rows each view lists.
+export fn rows_of(m: Model) -> list[int] {
+    return [len(m.items), len(m.catalog), len(m.shares), 4];
+}
+
+# The app's screen, rows lines of at most cols columns.
+@spec("app")
+export fn render(u: ui.Ui, m: Model, rows: int, cols: int) -> list[str] {
+    let out = [header(u, m, cols), ""];
+    let room = max(0, rows - 5);
+    var body = new list[str];
+    if u.help {
+        set body = hints.help_lines(cols);
+    } else if u.view == ui.files_view and u.detail and len(m.detail) > 2 {
+        set body = slice(m.detail, 2, len(m.detail) - 1);
+    } else {
+        set body = list_of(u, m, room, cols);
+    }
+    for l in slice(body, 0, min(len(body), room)) {
+        push(out, l);
+    }
+    while len(out) < rows - 3 {
+        push(out, "");
+    }
+    push(out, message_line(u.message, cols));
+    push(out, typing_line(u, cols));
+    push(out, paint.paint(
+        [new paint.Span { style: detail.label_style, text: " " + hints.keys_of(u) }],
+        cols
+    ));
+    return slice(out, 0, max(0, rows));
+}
+
+fn header(u: ui.Ui, m: Model, cols: int) -> str {
+    let spans = [new paint.Span { style: detail.title_style, text: " svorm  " }];
+    for i, t in tabs() {
+        var style = detail.title_style;
+        var shown = " " + t + " ";
+        if i == u.view {
+            set style = detail.value_style + ";1;7";
+            set shown = "[" + t + "]";
+        }
+        push(spans, new paint.Span { style: style, text: shown });
+        push(spans, new paint.Span { style: detail.title_style, text: " " });
+    }
+    let speeds = format("↓ {}/s  ↑ {}/s ", units.human(m.down_s), units.human(m.up_s));
+    let used = 8 + 11 * len(tabs()) - 1;
+    push(spans, new paint.Span {
+        style: detail.title_style,
+        text: text.repeat(" ", max(1, cols - used - text.display_width(speeds))) + speeds
+    });
+    return paint.paint(spans, cols);
+}
+
+fn list_of(u: ui.Ui, m: Model, room: int, cols: int) -> list[str] {
+    if u.view == ui.files_view {
+        return files_list(u, m, room, cols);
+    }
+    if u.view == ui.browse_view {
+        return browse_list(u, m, room, cols);
+    }
+    if u.view == ui.shares_view {
+        return shares_list(u, m, room, cols);
+    }
+    return settings_list(u, m, cols);
+}
+
+fn heading(t: str, cols: int) -> str {
+    return paint.paint([new paint.Span { style: detail.label_style, text: t }], cols);
+}
+
+# The lines of a list from the selection's window: the selected one marked.
+fn window(lines: list[list[paint.Span]], selected: int, room: int, cols: int) -> list[str] {
+    let first = max(0, selected - max(1, room) + 1);
+    let out = new list[str];
+    for i in first..min(len(lines), first + max(1, room)) {
+        var spans = [new paint.Span { style: detail.label_style, text: "  " }];
+        if i == selected {
+            set spans = [new paint.Span { style: selected_style, text: "▸ " }];
+            for s in lines[i] {
+                push(spans, new paint.Span { style: selected_style, text: s.text });
+            }
+        } else {
+            for s in lines[i] {
+                push(spans, s);
+            }
+        }
+        push(out, paint.paint(spans, cols));
+    }
+    return out;
+}
+
+fn files_list(u: ui.Ui, m: Model, room: int, cols: int) -> list[str] {
+    if len(m.items) == 0 {
+        return [" Nothing shared yet: put files in ~/svorm/ to share them, or get some in Browse."];
+    }
+    let out = [
+        heading(
+            "  " + text.align_left("NAME", 26) + text.align_right("SIZE", 10) + text.align_right("DONE", 8) + text.align_right("↓", 13) + text.align_right("↑", 13) + text.align_right("PEERS", 7) + "  NOTE",
+            cols
+        )
+    ];
+    let lines = map(
+        m.items,
+        fn(it) => [
+            new paint.Span {
+                style: detail.value_style,
+                text: text.align_left(text.truncate(it.name, 25, "…"), 26) + text.align_right(units.human(it.size), 10) + text.align_right(units.percent(it.have, max(1, it.size)), 8)
+            },
+            new paint.Span {
+                style: detail.down_style,
+                text: text.align_right(units.human(it.down_s) + "/s", 13)
+            },
+            new paint.Span {
+                style: detail.up_style,
+                text: text.align_right(units.human(it.up_s) + "/s", 13)
+            },
+            new paint.Span {
+                style: detail.value_style,
+                text: text.align_right(str(it.peers), 7) + "  "
+            },
+            it.note
+        ]
+    );
+    for l in window(lines, u.selected[ui.files_view], room - 1, cols) {
+        push(out, l);
+    }
+    return out;
+}
+
+fn browse_list(u: ui.Ui, m: Model, room: int, cols: int) -> list[str] {
+    let out = new list[str];
+    if u.filter != "" {
+        push(out, heading(" Filter: " + u.filter + "   (Esc clears it)", cols));
+    }
+    if m.catalog_problem != "" {
+        push(out, paint.paint(
+            [new paint.Span { style: detail.error_style, text: " " + m.catalog_problem }],
+            cols
+        ));
+        return out;
+    }
+    if len(m.catalog) == 0 {
+        push(out, " The tracker lists no files" + filtered(u) + ".");
+        return out;
+    }
+    push(out, heading(
+        "  " + text.align_left("NAME", 34) + text.align_right("SIZE", 10) + text.align_right("PEERS", 7) + "  HERE",
+        cols
+    ));
+    let lines = new list[list[paint.Span]];
+    for i, f in m.catalog {
+        var here = "";
+        if m.have[i] {
+            set here = "  ✓";
+        }
+        push(lines, [
+            new paint.Span {
+                style: detail.value_style,
+                text: text.align_left(text.truncate(f.name, 33, "…"), 34) + text.align_right(units.human(f.size), 10) + text.align_right(str(f.peers), 7) + here
+            }
+        ]);
+    }
+    for l in window(lines, u.selected[ui.browse_view], room - len(out) - 1, cols) {
+        push(out, l);
+    }
+    return out;
+}
+
+fn filtered(u: ui.Ui) -> str {
+    if u.filter == "" {
+        return "";
+    }
+    return " with \"" + u.filter + "\" in the name";
+}
+
+fn shares_list(u: ui.Ui, m: Model, room: int, cols: int) -> list[str] {
+    if len(m.shares) == 0 {
+        return [" No shares: n makes one of a folder in ~/svorm/, f follows one from its link."];
+    }
+    let out = [
+        heading("  " + text.align_left("NAME", 26) + text.align_left("ROLE", 10) + "STATE", cols)
+    ];
+    let lines = map(
+        m.shares,
+        fn(s) => [
+            new paint.Span {
+                style: detail.value_style,
+                text: text.align_left(text.truncate(s.name + "/", 25, "…"), 26) + text.align_left(role(s), 10) + s.note
+            }
+        ]
+    );
+    for l in window(lines, u.selected[ui.shares_view], room - 4, cols) {
+        push(out, l);
+    }
+    let sel = min(u.selected[ui.shares_view], len(m.shares) - 1);
+    push(out, "");
+    push(out, heading(" The link of " + m.shares[sel].name + "/, to give to followers:", cols));
+    for part in pieces_of(m.shares[sel].link, max(1, cols - 1)) {
+        push(out, paint.paint(
+            [new paint.Span { style: detail.value_style, text: " " + part }],
+            cols
+        ));
+    }
+    return out;
+}
+
+# A text cut into pieces of at most width characters.
+fn pieces_of(t: str, width: int) -> list[str] {
+    let cs = chars(t);
+    let out = new list[str];
+    var at = 0;
+    while at < len(cs) {
+        push(out, join(slice(cs, at, min(len(cs), at + width)), ""));
+        set at = at + width;
+    }
+    return out;
+}
+
+fn role(s: ShareRow) -> str {
+    if s.owner {
+        return "owner";
+    }
+    return "follower";
+}
+
+fn settings_list(u: ui.Ui, m: Model, cols: int) -> list[str] {
+    var port = "a free one";
+    if m.prefs.port > 0 {
+        set port = str(m.prefs.port);
+    }
+    var running = "off";
+    if m.prefs.run_tracker and m.tracker_running {
+        set running = "on: others use http://THIS-MACHINE:18480";
+    } else if m.prefs.run_tracker {
+        set running = "on, starting";
+    }
+    let lines = [
+        [
+            new paint.Span {
+                style: detail.value_style,
+                text: text.align_left("Tracker", 22) + m.prefs.tracker
+            }
+        ],
+        [
+            new paint.Span {
+                style: detail.value_style,
+                text: text.align_left("Port", 22) + port + format("   (now {}; a new port counts from the next start)", m.port)
+            }
+        ],
+        [
+            new paint.Span {
+                style: detail.value_style,
+                text: text.align_left("Run a tracker here", 22) + running
+            }
+        ],
+        [
+            new paint.Span {
+                style: detail.label_style,
+                text: text.align_left("Folder", 22) + "~/svorm/"
+            }
+        ]
+    ];
+    return window(lines, u.selected[ui.settings_view], 4, cols);
+}
+
+fn message_line(message: str, cols: int) -> str {
+    var style = detail.value_style;
+    if text.starts_with(message, "error: ") {
+        set style = detail.error_style;
+    }
+    return paint.paint([new paint.Span { style: style, text: " " + message }], cols);
+}
+
+fn typing_line(u: ui.Ui, cols: int) -> str {
+    let asks = hints.asked(u.typing);
+    if asks == "" {
+        return "";
+    }
+    return paint.paint(
+        [
+            new paint.Span { style: detail.label_style, text: " " + asks + " " },
+            new paint.Span { style: detail.value_style, text: u.line + "█" }
+        ],
+        cols
+    );
+}
+
+fn sample_model() -> Model {
+    let photos = new item.Item {
+        name: "photos/",
+        share: true,
+        size: 4096000,
+        have: 2048000,
+        down: 0,
+        up: 0,
+        down_s: 102400,
+        up_s: 0,
+        peers: 2,
+        note: new paint.Span { style: detail.value_style, text: "version 3, 1 conflict" }
+    };
+    let film = new item.Item {
+        name: "holiday.mp4",
+        share: false,
+        size: 3000000,
+        have: 3000000,
+        down: 0,
+        up: 0,
+        down_s: 0,
+        up_s: 51200,
+        peers: 1,
+        note: new paint.Span { style: detail.value_style, text: "1 peer" }
+    };
+    return new Model {
+        items: [photos, film],
+        detail: [],
+        catalog: [
+            new tracker.FileInfo { id: "a", name: "debian.iso", size: 7340032, peers: 3 },
+            new tracker.FileInfo { id: "b", name: "holiday.mp4", size: 3000000, peers: 1 }
+        ],
+        have: [false, true],
+        catalog_problem: "",
+        shares: [
+            new ShareRow {
+                name: "photos",
+                owner: true,
+                version: 3,
+                note: "version 3, 1 conflict",
+                link: "svorm:ab@http://x"
+            },
+            new ShareRow {
+                name: "music",
+                owner: false,
+                version: 0,
+                note: "no version yet",
+                link: "svorm:cd@http://x"
+            }
+        ],
+        prefs: new prefs.Prefs {
+            tracker: "http://192.168.1.10:18480",
+            port: 6881,
+            run_tracker: true
+        },
+        tracker_running: true,
+        port: 6881,
+        down_s: 102400,
+        up_s: 51200
+    };
+}
+
+fn plain(u: ui.Ui, m: Model) -> list[str] {
+    return map(render(u, m, 11, 96), paint.plain);
+}
+
+@spec("app")
+test "the views, exactly" {
+    let m = sample_model();
+    let u = ui.new_ui();
+    expect_eq(plain(u, m), [
+        " svorm  [Files]  Browse   Shares   Settings                   ↓ 100.0 KiB/s  ↑ 50.0 KiB/s ",
+        "",
+        "  NAME                            SIZE    DONE            ↓            ↑  PEERS  NOTE",
+        "▸ photos/                      3.9 MiB   50.0%  100.0 KiB/s        0 B/s      2  version 3, 1 co",
+        "  holiday.mp4                  2.9 MiB  100.0%        0 B/s   50.0 KiB/s      1  1 peer",
+        "",
+        "",
+        "",
+        " ",
+        "",
+        " ↑↓ select   Enter details   Tab views   ? keys   q quit"
+    ]);
+    set u.view = ui.browse_view;
+    set u.selected = [0, 1, 0, 0];
+    set u.filter = "i";
+    expect_eq(plain(u, m), [
+        " svorm   Files  [Browse]  Shares   Settings                   ↓ 100.0 KiB/s  ↑ 50.0 KiB/s ",
+        "",
+        " Filter: i   (Esc clears it)",
+        "  NAME                                    SIZE  PEERS  HERE",
+        "  debian.iso                           7.0 MiB      3",
+        "▸ holiday.mp4                          2.9 MiB      1  ✓",
+        "",
+        "",
+        " ",
+        "",
+        " ↑↓ select   Enter get   / filter   Ctrl-R refresh   Tab views   ? keys   q quit"
+    ]);
+    set u.view = ui.shares_view;
+    set u.message = "error: the tracker did not start";
+    expect_eq(plain(u, m), [
+        " svorm   Files   Browse  [Shares]  Settings                   ↓ 100.0 KiB/s  ↑ 50.0 KiB/s ",
+        "",
+        "  NAME                      ROLE      STATE",
+        "▸ photos/                   owner     version 3, 1 conflict",
+        "  music/                    follower  no version yet",
+        "",
+        " The link of photos/, to give to followers:",
+        " svorm:ab@http://x",
+        " error: the tracker did not start",
+        "",
+        " ↑↓ select   Enter link   n new share   f follow   Tab views   ? keys   q quit"
+    ]);
+    set u.view = ui.settings_view;
+    set u.message = "";
+    set u.typing = ui.Typing.tracker;
+    set u.line = "http://10.0.0";
+    expect_eq(plain(u, m), [
+        " svorm   Files   Browse   Shares  [Settings]                  ↓ 100.0 KiB/s  ↑ 50.0 KiB/s ",
+        "",
+        "▸ Tracker               http://192.168.1.10:18480",
+        "  Port                  6881   (now 6881; a new port counts from the next start)",
+        "  Run a tracker here    on: others use http://THIS-MACHINE:18480",
+        "  Folder                ~/svorm/",
+        "",
+        "",
+        " ",
+        " Tracker (http://HOST:PORT): http://10.0.0█",
+        " Enter done   Esc cancel   Backspace erase"
+    ]);
+}

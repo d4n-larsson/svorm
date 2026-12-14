@@ -9,9 +9,9 @@
 
 # svorm, a swarm with vo in it
 
-svorm shares files the way BitTorrent does. A file is cut into pieces, a tracker tells peers about
-each other, and every peer downloads the pieces it lacks from several others at once while it
-serves the pieces it has.
+svorm shares files the way BitTorrent does, as one full-screen program: put a file in `~/svorm/` to
+share it, and find and get what others share in Browse. Every peer downloads the pieces it lacks from
+several others at once while it serves the pieces it has.
 
 [Get started](start/first-swarm.md){ .md-button .md-button--primary }
 [How it works](guide/how-it-works.md){ .md-button }
@@ -20,14 +20,15 @@ serves the pieces it has.
 
 ///// html | div.vo-hero__code
 
-```console
-$ svorm peer &              # shares data/ and keeps watching it
-$ cp debian.iso data/       # and now it is shared
+```text
+ svorm   Files  [Browse]  Shares   Settings      ↓ 10.4 MiB/s  ↑ 0 B/s
 
-$ svorm files               # on another machine
-NAME              SIZE  PEERS  ID
-debian.iso     7.0 MiB      1  47fff4c1a153…
-$ svorm get debian.iso      # its running peer downloads it
+  NAME                       SIZE  PEERS  HERE
+▸ holiday.mp4             2.9 MiB      1  ✓
+
+ getting holiday.mp4: it shows in Files
+
+ ↑↓ select   Enter get   / filter   Tab views
 ```
 
 /////
@@ -44,7 +45,7 @@ process shares any number of files on one port, and draws a live screen of what 
 ```text
  svorm  debian.iso                                        downloading 47.6%
 
- File      data/debian.iso  1.4 MiB in 6 pieces of 256.0 KiB
+ File      ~/svorm/debian.iso  1.4 MiB in 6 pieces of 256.0 KiB
  Progress  ████████████░░░░░░░░░░░░░░ 47.6%  696.8 KiB of 1.4 MiB
  Speed     ↓ 40.2 KiB/s  ↑ 0 B/s   total ↓ 936.8 KiB ↑ 0 B
  Tracker   2 other peers in the swarm  next announce in 0s
@@ -81,14 +82,16 @@ in or asked for, ░ a piece nobody was asked for yet.
  Ctrl-C stops the peer
 ```
 
-`svorm peer` with no NAME shares every swarm file in `data/`: here two files it has and one it is
+`svorm peer` with no NAME shares everything in `~/svorm/`: here two files it has and one it is
 downloading.
 ///
 
 ## What it does
 
-- **Put a file in `data/` to share it.** A running peer hashes it, shares it and offers it to the
-  tracker's catalog; `svorm files` and `svorm get` find and fetch it elsewhere.
+- **One program.** `svorm` opens full screen: Files, Browse, Shares and Settings, and it can run the
+  tracker too. Every step also has a command, for scripts and servers.
+- **Put a file in `~/svorm/` to share it.** svorm hashes it, shares it and offers it to the tracker's
+  catalog; Browse finds and gets it elsewhere.
 - **Rarest first.** A peer asks for the pieces fewest of its peers have, so every piece stays in the
   swarm, and finishes the pieces it started before it starts others.
 - **16 KiB blocks.** Pieces travel in blocks, so a slow connection that keeps sending is never
@@ -99,7 +102,7 @@ downloading.
   every file and every change, signed by the owner. A follower never overwrites a file it did not
   put there itself.
 - **Safe on disk.** A piece is written before it is announced, so a peer killed and started again
-  keeps every piece it had. The file appears in `data/` only when it is whole.
+  keeps every piece it had. The file appears in `~/svorm/` only when it is whole.
 - **Specified.** What svorm must do, wire protocol included, is
   [one requirement per line](https://github.com/d4n-larsson/svorm/blob/main/src/vo.spec), each proven
   by the tests that name it.

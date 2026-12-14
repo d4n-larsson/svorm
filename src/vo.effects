@@ -4,11 +4,34 @@ announce.vo:is_hex_id pure
 announce.vo:read pure
 announce.vo:text_member pure
 announce.vo:unfit pure
+app.vo:act uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, serve, entropy
+app.vo:ask_catalog uses net, clock, serve
+app.vo:change uses file.write, clock, random, serve
+app.vo:changed pure
+app.vo:draw uses console, clock
+app.vo:follow_share uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
+app.vo:get_file uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, serve
+app.vo:keep uses file.write
+app.vo:link_of pure
+app.vo:make_share uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), entropy
+app.vo:model uses clock
+app.vo:model_of pure
+app.vo:no_share_details pure
+app.vo:outcome pure
+app.vo:run uses console, input, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, serve, entropy
+app.vo:start_tracker uses clock, random, serve
+app.vo:stop_tracker pure
+app.vo:take_keys uses console, input, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, serve, entropy
+app.vo:test "the catalog filtered, settings changed, a share's link and what the screen shows" pure
+app.vo:test "the tracker here answers once started, and not after it is stopped" uses net, clock, random, serve
+app.vo:tracker_news pure
+app.vo:tracker_worker uses clock, random, serve
+app.vo:visible pure
 auto.vo:by_name pure
-auto.vo:forget uses file.read("data/"), file.write("data/"), file.delete("data/")
+auto.vo:forget uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 auto.vo:look uses file.read
-auto.vo:make uses file.read("data/"), file.write("data/"), file.delete("data/")
-auto.vo:open uses file.read("data/"), file.write("data/"), file.delete("data/")
+auto.vo:make uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
+auto.vo:open uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 auto.vo:open_of pure
 catalog.vo:forget pure
 catalog.vo:get pure
@@ -56,11 +79,11 @@ detail.vo:row pure
 detail.vo:tracker_spans pure
 fetch.vo:catalog uses net, serve
 fetch.vo:choose pure
-fetch.vo:get uses file.read("data/"), file.write("data/"), net, serve
+fetch.vo:get uses file.read("home:svorm/"), file.write("home:svorm/"), net, serve
 fetch.vo:table pure
 fetch.vo:test "the tracker's files, and choosing one by name or id" pure
-folder.vo:create_follower uses file.read("data/"), file.write("data/"), file.delete("data/")
-folder.vo:create_owner uses file.read("data/"), file.write("data/"), file.delete("data/"), entropy
+folder.vo:create_follower uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
+folder.vo:create_owner uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), entropy
 folder.vo:dir pure
 folder.vo:empty_index pure
 folder.vo:fetch uses net, serve
@@ -74,29 +97,33 @@ folder.vo:parts_for pure
 folder.vo:publish uses net, serve
 folder.vo:read_kept uses file.read
 folder.vo:remote_version uses net, serve
-folder.vo:save uses file.read("data/"), file.write("data/"), file.delete("data/")
+folder.vo:save uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 folder.vo:share_url pure
-folder.vo:swarm_for uses file.read("data/"), file.write("data/"), file.delete("data/")
+folder.vo:swarm_for uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 folder.vo:target pure
 folder.vo:test "a share's line says whose it is and its version, its conflicts or its problem" pure
 folder.vo:unchanged uses file.read
 folder.vo:wanted pure
 follower.vo:adopt uses file.read
-follower.vo:apply uses file.read("data/"), file.write("data/"), file.delete("data/")
+follower.vo:apply uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 follower.vo:changes pure
-follower.vo:completed uses file.read("data/"), file.write("data/"), file.delete("data/")
+follower.vo:completed uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 follower.vo:entry pure
 follower.vo:facts uses file.read
 follower.vo:is_content uses file.read
 follower.vo:match_size pure
 follower.vo:may_replace uses file.read
-follower.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
-follower.vo:put_empty uses file.read("data/"), file.write("data/"), file.delete("data/")
+follower.vo:poll uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, serve
+follower.vo:put_empty uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 follower.vo:swarm_id_of pure
 follower.vo:test "a follower deletes or replaces only its own unchanged files, and leaves the rest as conflicts" pure
+hints.vo:asked pure
+hints.vo:help_lines pure
+hints.vo:keys_of pure
+identity.vo:dir pure
 identity.vo:fingerprint_of uses file.read
-identity.vo:load uses file.read("data/"), file.write("data/"), entropy
-identity.vo:test "an identity is made once and kept, its key readable by its user only" uses file.read("data/"), file.write("data/"), file.delete("data/"), entropy
+identity.vo:load uses file.read("home:svorm/"), file.write("home:svorm/"), entropy
+identity.vo:test "an identity is made once and kept, its key readable by its user only" uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), entropy
 item.vo:file_item pure
 item.vo:lines_of pure
 item.vo:share_item pure
@@ -108,19 +135,22 @@ main.vo:checked_name pure
 main.vo:checked_piece_size pure
 main.vo:distinct pure
 main.vo:file_size uses file.read
-main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
+main.vo:main uses console, input, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
 main.vo:make uses console, file.read, file.write
+main.vo:peer_settings uses file.read("home:svorm/"), file.write("home:svorm/"), env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER")
 main.vo:pick pure
 main.vo:piece_size_arg pure
 main.vo:port_setting pure
-main.vo:run_follow uses console, file.read("data/"), file.write("data/"), file.delete("data/")
+main.vo:run_app uses console, input, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
+main.vo:run_follow uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 main.vo:run_make uses console, file.read, file.write, env("SWARM_TRACKER")
-main.vo:run_peer uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
-main.vo:run_share uses console, file.read("data/"), file.write("data/"), file.delete("data/"), env("SWARM_TRACKER"), entropy
+main.vo:run_peer uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
+main.vo:run_share uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), env("SWARM_TRACKER"), entropy
 main.vo:run_tracker uses clock, random, env("SWARM_ANNOUNCE_MS"), serve("0.0.0.0:18480")
 main.vo:setting pure
+main.vo:settings_now uses file.read, env("SWARM_PORT", "SWARM_TRACKER")
 main.vo:test "commands, settings and piece sizes" pure
-main.vo:tracker_setting uses env("SWARM_TRACKER")
+main.vo:tracker_setting uses file.read, env("SWARM_TRACKER")
 main.vo:usage_ok pure
 main.vo:version_text pure
 manifest.vo:build pure
@@ -151,7 +181,7 @@ meter.vo:test "speeds: every second, or at once while nothing moved" pure
 owner.vo:entries_of uses file.read
 owner.vo:entry pure
 owner.vo:keep_up uses net, serve
-owner.vo:look uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
+owner.vo:look uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, serve
 owner.vo:map_ok_void pure
 owner.vo:only pure
 owner.vo:plan pure
@@ -170,21 +200,30 @@ peer.vo:add_swarm pure
 peer.vo:all_swarms pure
 peer.vo:close_link pure
 peer.vo:dial uses net, clock, serve
-peer.vo:drop_swarm uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
-peer.vo:finish uses file.read("data/"), file.write("data/"), file.delete("data/")
-peer.vo:identify uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
+peer.vo:drop_swarm uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, serve
+peer.vo:finish uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
+peer.vo:identify uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, serve
 peer.vo:items pure
-peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
-peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
-peer.vo:reconcile uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
-peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve, entropy
+peer.vo:leave_all uses net, serve
+peer.vo:perform uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, serve
+peer.vo:poll uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, serve
+peer.vo:reconcile uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, serve
+peer.vo:run uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, serve, entropy
 peer.vo:sample_swarm pure
-peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
-peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
+peer.vo:serve uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, serve
+peer.vo:start uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, serve, entropy
+peer.vo:step uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, serve
 peer.vo:swarm_of pure
 peer.vo:test "a connection to us belongs to the swarm its HELLO names" pure
 peer.vo:test "one listed peer is dialed each step, when it is unknown and there is room" pure
-peer.vo:watch_data uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
+peer.vo:watch_data uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, serve
+prefs.vo:defaults pure
+prefs.vo:load uses file.read
+prefs.vo:path pure
+prefs.vo:save uses file.write
+prefs.vo:test "settings are kept, and a bad tracker or port changes nothing" uses file.read("home:svorm/"), file.write("home:svorm/")
+prefs.vo:with_port pure
+prefs.vo:with_tracker pure
 rarest.vo:holders pure
 rarest.vo:pick pure
 rarest.vo:prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" pure
@@ -199,6 +238,7 @@ requests.vo:test "a piece that does not match its hash bans every peer that sent
 requests.vo:test "after a BUSY a piece waits a second; a link that keeps sending stays, a silent one times out" pure
 requests.vo:test "in the endgame the missing blocks are asked of every link; a late copy is dropped" pure
 requests.vo:tick pure
+screen.vo:as_screen pure
 screen.vo:draw uses console
 screen.vo:due pure
 screen.vo:frame pure
@@ -227,8 +267,8 @@ share.vo:test "keys are lowercase hex; paths at their limits; empty files have n
 share.vo:test "links and paths" pure
 share.vo:test "signatures are RFC 8032's Ed25519" pure
 share.vo:valid_path pure
-shares.vo:finish uses file.read("data/"), file.write("data/"), file.delete("data/")
-shares.vo:look uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
+shares.vo:finish uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
+shares.vo:look uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, serve
 shelf.vo:get pure
 shelf.vo:key_of pure
 shelf.vo:new_shelf pure
@@ -255,25 +295,28 @@ store.vo:left pure
 store.vo:parent pure
 store.vo:part_path pure
 store.vo:parts_dir pure
+store.vo:root pure
+store.vo:shown pure
 store.vo:test "the bytes left count the short last piece; pieces live beside the file" pure
 swarm.vo:announce uses net, serve
 swarm.vo:announce_body pure
-swarm.vo:assemble uses file.read("data/"), file.write("data/"), file.delete("data/")
+swarm.vo:assemble uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 swarm.vo:block_frame uses file.read
+swarm.vo:discard uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, serve
 swarm.vo:hash_file uses file.read
 swarm.vo:leave uses net, serve
-swarm.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
+swarm.vo:load uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 swarm.vo:manifest_of pure
 swarm.vo:next_dial pure
 swarm.vo:offer uses net, serve
 swarm.vo:offer_from uses file.read
-swarm.vo:open uses file.read("data/"), file.write("data/"), file.delete("data/")
+swarm.vo:open uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 swarm.vo:open_sample pure
 swarm.vo:open_whole pure
 swarm.vo:parse_listing pure
 swarm.vo:post_announce uses net, serve
 swarm.vo:read_piece uses file.read
-swarm.vo:save uses file.read("data/"), file.write("data/"), file.delete("data/")
+swarm.vo:save uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/")
 swarm.vo:should_offer pure
 swarm.vo:test "a peer offers a swarm file only for a whole file of its own that the tracker does not list" pure
 tracker.vo:admit pure
@@ -302,10 +345,42 @@ tracker.vo:test "peers are told apart by IP and port, at most 50 are listed, and
 tracker.vo:test "the catalog keeps offered swarm files, lists those a peer has, and forgets the rest" uses clock, random
 tracker.vo:test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock, random
 tracker.vo:test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock, random
+ui.vo:clamp pure
+ui.vo:moved pure
+ui.vo:new_ui pure
+ui.vo:on_enter pure
+ui.vo:on_key pure
+ui.vo:on_text pure
+ui.vo:on_typing pure
+ui.vo:start pure
+ui.vo:test "keys change the view, move the selection, and ask for what the view does" pure
+ui.vo:test "lines are typed for a filter, a share, a link and the settings" pure
+ui.vo:text_key pure
+ui.vo:typed pure
+ui.vo:without_last pure
 units.vo:duration pure
 units.vo:human pure
 units.vo:percent pure
 units.vo:test "sizes and times read as people write them" pure
+views.vo:browse_list pure
+views.vo:files_list pure
+views.vo:filtered pure
+views.vo:header pure
+views.vo:heading pure
+views.vo:list_of pure
+views.vo:message_line pure
+views.vo:pieces_of pure
+views.vo:plain pure
+views.vo:render pure
+views.vo:role pure
+views.vo:rows_of pure
+views.vo:sample_model pure
+views.vo:settings_list pure
+views.vo:shares_list pure
+views.vo:tabs pure
+views.vo:test "the views, exactly" pure
+views.vo:typing_line pure
+views.vo:window pure
 watch.vo:plan pure
 watch.vo:settled pure
 watch.vo:test "new files are made and shared once settled; changed ones made again; gone ones dropped" pure

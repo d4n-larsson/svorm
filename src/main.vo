@@ -1,10 +1,14 @@
+import app;
 import fetch;
 import folder;
 import manifest;
 import peer;
+import prefs;
 import std.bytes;
 import std.fs;
+import std.terminal;
 import std.web;
+import store;
 import swarm;
 import tracker;
 
@@ -15,12 +19,15 @@ const port_var = "SWARM_PORT";
 
 # The release, MAJOR.MINOR.PATCH; the release workflow publishes only a tag `v` + this.
 const version = "0.2.0";
-const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm files | svorm get NAME | svorm share NAME | svorm follow LINK NAME | svorm version";
+const usage = "usage: svorm | svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm files | svorm get NAME | svorm share NAME | svorm follow LINK NAME | svorm version";
 
 @spec("cli")
 fn main() -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(announce_var, timeout_var, tracker_var, port_var), serve, entropy {
+    uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env(announce_var, timeout_var, tracker_var, port_var), serve, entropy, input {
     let a = args();
+    if len(a) == 0 {
+        return run_app();
+    }
     if not usage_ok(a) {
         eprint(usage);
         exit(2);
@@ -44,7 +51,7 @@ fn main() -> result[void]
     }
     if a[0] == "get" {
         let name = try fetch.get(try tracker_setting(), a[1]);
-        print("data/" + name + ".swarm: `svorm peer` downloads data/" + name);
+        print("~/svorm/" + name + ".swarm: `svorm peer` downloads ~/svorm/" + name);
         return ok();
     }
     if a[0] == "follow" {
@@ -54,16 +61,17 @@ fn main() -> result[void]
 }
 
 # The tracker of SWARM_TRACKER, checked.
-fn tracker_setting() -> result[str] uses env(tracker_var) {
+# The tracker: SWARM_TRACKER when it is set, else the one kept in the app's settings.
+fn tracker_setting() -> result[str] uses file.read, env(tracker_var) {
     return map_err(
-        manifest.check_tracker(value_or(env(tracker_var), manifest.tracker_url)),
+        manifest.check_tracker(value_or(env(tracker_var), prefs.load().tracker)),
         fn(e) => tracker_var + ": " + e
     );
 }
 
 # Makes data/NAME/ a share owned here and prints its link.
 fn run_share(name_arg: str) -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), env(tracker_var), entropy {
+    uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), env(tracker_var), entropy {
     let name = try checked_name(name_arg);
     let url = try map_err(
         manifest.check_tracker(value_or(env(tracker_var), manifest.tracker_url)),
@@ -75,10 +83,10 @@ fn run_share(name_arg: str) -> result[void]
 
 # Makes data/NAME/ follow the share of LINK.
 fn run_follow(link: str, name_arg: str) -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/") {
+    uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/") {
     let name = try checked_name(name_arg);
     try folder.create_follower(name, link);
-    print("data/" + name + " follows the share: `svorm peer` keeps it in step");
+    print("~/svorm/" + name + " follows the share: `svorm peer` keeps it in step");
     return ok();
 }
 
@@ -97,14 +105,56 @@ fn run_tracker() -> result[void] uses clock, random, env(announce_var), serve("0
 }
 
 fn run_peer(given: list[str]) -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(timeout_var, port_var, tracker_var), serve, entropy {
+    uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env(timeout_var, port_var, tracker_var), serve, entropy {
+    return peer.run(try peer_settings(given));
+}
+
+# The app on a terminal, else the peer for everything in ~/svorm/.
+@spec("app")
+fn run_app() -> result[void]
+    uses console, file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), net, clock, random, env(timeout_var, port_var, tracker_var), serve, entropy, input {
+    let st = try peer_settings([]);
+    let on_terminal = terminal.size() != err("not a terminal");
+    if on_terminal and terminal.key_mode() == ok() {
+        return app.run(st, settings_now());
+    }
+    return peer.run(st);
+}
+
+# The settings kept, with SWARM_TRACKER and SWARM_PORT in their place when they are set.
+fn settings_now() -> prefs.Prefs uses file.read, env(tracker_var, port_var) {
+    let pr = prefs.load();
+    match env(tracker_var) {
+        case ok(url) {
+            set pr.tracker = url;
+        }
+        case err(_) {
+        }
+    }
+    match port_setting(env(port_var)) {
+        case ok(port) {
+            if port > 0 {
+                set pr.port = port;
+            }
+        }
+        case err(_) {
+        }
+    }
+    return pr;
+}
+
+fn peer_settings(given: list[str]) -> result[peer.Settings]
+    uses file.read("home:svorm/"), file.write("home:svorm/"), env(timeout_var, port_var, tracker_var) {
     let timeout_ms = try setting(timeout_var, env(timeout_var), 10000);
-    let port = try port_setting(env(port_var));
+    var port = try port_setting(env(port_var));
+    if port == 0 {
+        set port = prefs.load().port;
+    }
     let url = try tracker_setting();
     if len(given) == 0 {
-        try fs.make_dir("data/");
+        try fs.make_dir(store.root());
     }
-    let listing = try map_err(fs.list_dir("data/"), fn(e) => "cannot read data/: " + e);
+    let listing = try map_err(fs.list_dir(store.root()), fn(e) => "cannot read ~/svorm/: " + e);
     let shares = filter(
         map(filter(listing, fn(e) => e.info == fs.Info.directory), fn(e) => e.name),
         folder.is_share
@@ -112,11 +162,11 @@ fn run_peer(given: list[str]) -> result[void]
     let picked = try pick(given, map(listing, fn(e) => e.name), shares);
     let ms = new list[manifest.Manifest];
     for name in picked.swarms {
-        let source = try read_file("data/" + name + ".swarm");
+        let source = try read_file(store.file_path(name) + ".swarm");
         push(ms, try map_err(manifest.parse(name, source), fn(e) => name + ": " + e));
     }
     try distinct(ms);
-    return peer.run(new peer.Settings {
+    return ok(new peer.Settings {
         ms: ms,
         shares: picked.shares,
         timeout_ms: timeout_ms,
@@ -155,7 +205,9 @@ fn pick(given: list[str], in_data: list[str], shares: list[str]) -> result[Picke
         set seen[name] = true;
         let _ = try checked_name(name);
         if not is_file(name) and not is_share(name) {
-            return err("data/" + name + ".swarm or the share data/" + name + "/: neither is there");
+            return err(
+                "~/svorm/" + name + ".swarm or the share ~/svorm/" + name + "/: neither is there"
+            );
         }
     }
     return ok(new Picked { swarms: filter(given, is_file), shares: filter(given, is_share) });
@@ -279,12 +331,12 @@ fn make(name_arg: str, size_arg: str, tracker_url: str) -> result[void]
     uses console, file.read, file.write {
     let name = try checked_name(name_arg);
     let piece_size = try checked_piece_size(size_arg);
-    let path = "data/" + name;
+    let path = store.file_path(name);
     let size = try file_size(path);
     let hashes = try swarm.hash_file(path, size, piece_size);
     let m = manifest.from_hashes(name, size, piece_size, hashes);
     set m.tracker = tracker_url;
-    try write_file("data/" + name + ".swarm", manifest.encode(m));
+    try write_file(path + ".swarm", manifest.encode(m));
     print(m.id);
     return ok();
 }
@@ -324,7 +376,9 @@ test "commands, settings and piece sizes" {
     }));
     expect_eq(pick(["a.bin", "a.bin"], in_data, []), err("a.bin is named twice"));
     expect(pick(["../x"], in_data, []) != ok(both));
-    expect_eq(pick(["c"], in_data, []), err("data/c.swarm or the share data/c/: neither is there"));
+    expect_eq(pick(["c"], in_data, []), err(
+        "~/svorm/c.swarm or the share ~/svorm/c/: neither is there"
+    ));
     expect_eq(pick([], ["a.bin"], []), ok(new Picked { swarms: [], shares: [] }));
     expect(usage_ok(["share", "photos"]));
     expect(usage_ok(["files"]));

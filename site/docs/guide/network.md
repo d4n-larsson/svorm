@@ -49,14 +49,14 @@ A tracker at its limits answers 429 (too many from one address) or 503 (full).
 ## Encryption
 
 Everything between peers goes over TLS. Each peer makes a self-signed certificate once and keeps it in
-`data/.svorm-peer/`, with its key readable by you only. The certificate's SHA-256, its **pin**, is the
+`~/svorm/.svorm/`, with its key readable by you only. The certificate's SHA-256, its **pin**, is the
 peer's identity: a peer announces its pin with every swarm, the tracker lists it, and a peer dials
 another only when the certificate it is shown has the pin the tracker listed. Someone between two
 peers sees only encrypted bytes, and cannot pose as either.
 
 The pins come from the tracker, so the tracker is what vouches for them. Use an `https://` tracker when
 the network between a peer and the tracker is not to be trusted. A new certificate is a new identity:
-delete `data/.svorm-peer/` and the peer makes another at its next start.
+delete `~/svorm/.svorm/` and the peer makes another at its next start.
 
 ## What is not there yet
 

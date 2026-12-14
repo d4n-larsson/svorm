@@ -1,75 +1,80 @@
 # A first swarm
 
-This page shares a file between two peers on one machine, in three terminals. Every svorm command
-works in the `data/` directory of the directory it runs in, so each peer gets a directory of its own.
+svorm is one program. Run it on two machines (or as two users on one), and share a file between them.
 
-## Start a tracker and two peers
-
-```console
-$ svorm tracker
-```
-
-The tracker listens on port 18480. It brings peers together and keeps a catalog of the files they
-offer; it never sees file data.
-
-In a second and a third terminal:
+## Start it
 
 ```console
-$ mkdir -p alice bob
-$ cd alice && svorm peer
+$ svorm
 ```
+
+svorm opens full screen and shares everything in `~/svorm/`, which it makes when there is none. It has
+four views: **Files** (what you share and get), **Browse** (what others offer), **Shares** (folders kept
+in step) and **Settings**. Tab or the numbers 1 to 4 change the view, `?` shows the keys and `q` quits.
+
+## A tracker
+
+Peers find each other through a tracker. On one machine, open Settings and switch on
+**Run a tracker here**:
+
+```text
+ svorm   Files   Browse   Shares  [Settings]                                 ↓ 0 B/s  ↑ 0 B/s
+
+  Tracker               http://127.0.0.1:18480
+  Port                  a free one   (now 40685; a new port counts from the next start)
+▸ Run a tracker here    on: others use http://THIS-MACHINE:18480
+  Folder                ~/svorm/
+```
+
+On the other machines, set **Tracker** to that machine's address, for example
+`http://192.168.1.10:18480`. Settings are kept, so this is done once.
+
+## Share a file: put it in ~/svorm/
 
 ```console
-$ cd bob && svorm peer
+$ cp ~/Downloads/holiday.mp4 ~/svorm/
 ```
 
-A peer started without a NAME shares everything in its `data/`, which it makes when there is none, and
-keeps watching it.
+That is all. Once the file has not changed for 5 seconds, svorm hashes it, writes
+`~/svorm/holiday.mp4.swarm` next to it, and offers it to the tracker's catalog. Change it later and it is
+shared as its new content; delete it and it stops being shared.
 
-## Share a file: put it in data/
+## Get it: Browse, Enter
 
-```console
-$ cp ~/Downloads/debian.iso alice/data/
+On the other machine, open Browse. `/` filters by name; Enter gets the selected file:
+
+```text
+ svorm   Files  [Browse]  Shares   Settings                             ↓ 10.4 MiB/s  ↑ 0 B/s
+
+  NAME                                    SIZE  PEERS  HERE
+▸ holiday.mp4                          2.9 MiB      1  ✓
+
+ getting holiday.mp4: it shows in Files
 ```
 
-That is all. Within about 10 seconds Alice's peer has hashed the file, written
-`data/debian.iso.swarm`, and offered it to the tracker's catalog:
+It shows in Files while it downloads, and appears in `~/svorm/` once every piece is in and checked:
 
-```console
-$ cd bob && svorm files
-NAME              SIZE  PEERS  ID
-debian.iso     7.0 MiB      1  47fff4c1a1537ba9201af744e6344de69c972f4ec9ca913c4c28e613aacca3c1
+```text
+ svorm  [Files]  Browse   Shares   Settings                                  ↓ 0 B/s  ↑ 0 B/s
+
+  NAME                            SIZE    DONE            ↓            ↑  PEERS  NOTE
+▸ holiday.mp4                  2.9 MiB  100.0%        0 B/s        0 B/s      1  1 peer
 ```
 
-A file is hashed only once it has not changed for 5 seconds, so one still being copied in is not
-shared half. Change it later and it is shared as its new content; delete it and it stops being shared.
-
-## Get it
-
-```console
-$ cd bob && svorm get debian.iso
-data/debian.iso.swarm: `svorm peer` downloads data/debian.iso
-```
-
-`get` writes the file's swarm file, its name, size and the SHA-256 of every piece, from the catalog.
-Bob's running peer notices it within 5 seconds and downloads the pieces from Alice. They wait in
-`data/.debian.iso.parts/`; once every piece is in and checked, `data/debian.iso` appears, and Bob's peer
-goes on serving it to anyone else who gets it.
+Enter on a file shows its details: a map of its pieces and every connection. From then on this machine
+serves the file too.
 
 !!! tip "Stopping and starting again"
-    A peer killed in the middle, even with `kill -9`, keeps every piece it had: a piece is on disk
-    before the peer tells anyone it has it. Started again, it checks what it has against the hashes
-    and asks only for the rest.
+    Quit any time, even with `kill -9`: a piece is on disk before svorm tells anyone it has it. Started
+    again, it checks what it has against the hashes and asks only for the rest.
 
-## Swarm files by hand
+## A folder in step
 
-The catalog is open to anyone who uses the tracker. To hand a file only to someone you choose, make its
-swarm file yourself and send them that, and have them put it in their `data/`:
+In Shares, `n` makes a share of a folder in `~/svorm/` and shows its link; on another machine, `f`
+follows it from that link. See [Shared folders](../guide/shares.md).
 
-```console
-$ svorm make debian.iso
-47fff4c1a1537ba9201af744e6344de69c972f4ec9ca913c4c28e613aacca3c1
-```
+## Without the screen
 
-A running peer of theirs downloads it as it would after `get`. To keep a whole folder in step on other
-machines instead, see [Shared folders](../guide/shares.md). Next: [across machines](../guide/network.md).
+Every step has a command, for scripts and servers: `svorm peer` runs the peer without a screen,
+`svorm tracker` a tracker, `svorm files` and `svorm get NAME` browse and get. See
+[Commands and settings](../reference/commands.md).

@@ -13,7 +13,7 @@ import store;
 import wire;
 
 export effects Net = net, serve;
-export effects Disk = file.read("data/"), file.write("data/"), file.delete("data/");
+export effects Disk = file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/");
 
 # How long after a failed announce the tracker is asked again.
 const retry_ms = 10000;
@@ -298,6 +298,17 @@ fn offer(s: Swarm) -> result[void] uses Net {
         return err(format("tracker: {}", r.status));
     }
     return ok();
+}
+
+# Stops the swarm: its tracker is told, and the pieces it was putting together go.
+export fn discard(s: Swarm, pin: str) uses Disk, Net {
+    leave(s, pin);
+    if s.parts != "" {
+        match fs.delete_tree(s.parts) {
+            case ok(), err(_) {
+            }
+        }
+    }
 }
 
 # Tells a tracker that answered the last announce that we leave.

@@ -35,50 +35,59 @@ instead. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Usage
 
-Every command works in the current directory's `data/`. The usual way: leave a peer running, and
+Run `svorm`. It is a full-screen app that shares everything in `~/svorm/` and keeps watching it:
 
-- **to share a file, put it in `data/`.** The peer hashes it, writes `data/NAME.swarm` and offers it to
-  the tracker's catalog;
-- **to get one, `svorm get NAME`.** It writes `data/NAME.swarm` from the catalog, and the running
-  peer downloads `data/NAME`.
+```
+ svorm   Files  [Browse]  Shares   Settings                             ↓ 10.4 MiB/s  ↑ 0 B/s
 
-```sh
-vo run src/main.vo -- tracker                  # HTTP tracker on port 18480, every interface
-vo run src/main.vo -- peer                     # share everything in data/ and keep watching it
-vo run src/main.vo -- files                    # the files the tracker's catalog offers
-vo run src/main.vo -- get NAME                 # data/NAME.swarm from the catalog, for the peer
-vo run src/main.vo -- make NAME [PIECE_SIZE]   # a swarm file by hand: data/NAME -> data/NAME.swarm
-vo run src/main.vo -- peer NAME...             # share only these: data/NAME.swarm or shares
-vo run src/main.vo -- share NAME               # make data/NAME/ a share owned here; prints its link
-vo run src/main.vo -- follow LINK NAME         # make data/NAME/ follow the share of LINK
+  NAME                                    SIZE  PEERS  HERE
+▸ holiday.mp4                          2.9 MiB      1  ✓
+
+ getting holiday.mp4: it shows in Files
+
+ ↑↓ select   Enter get   / filter   Ctrl-R refresh   Tab views   ? keys   q quit
 ```
 
-A peer given no NAME looks through `data/` every 5 seconds. A new file is shared once it has not
-changed for 5 seconds; a shared file that changes is shared as its new content; one that is deleted
-stops being shared and its swarm file goes. A peer that has a whole file offers its swarm file to the
-tracker's catalog, which `svorm files` lists for anyone using that tracker.
+- **To share a file, put it in `~/svorm/`.** svorm hashes it once it has not changed for 5 seconds,
+  writes its swarm file next to it and offers it to the tracker's catalog. A changed file is shared as
+  its new content; a deleted one stops being shared.
+- **To get a file, find it in Browse** (`/` filters by name) and press Enter. It shows in Files, and
+  appears in `~/svorm/` once whole and checked.
+- **Shares** keeps folders in step across machines: `n` makes one of a folder in `~/svorm/` and shows
+  its link, `f` follows one from a link.
+- **Settings** has the tracker every machine uses, the port, and *run a tracker here*: switch it on
+  on one machine and give the others its address (`http://ITS-ADDRESS:18480`). Settings are kept in
+  `~/svorm/.svorm/settings.json`.
 
-`share` and `follow` only set the folder up; `peer` runs it. A share's link is
-`svorm:KEY@TRACKER`: the owner's public key and the tracker (`SWARM_TRACKER`).
+`?` shows the keys, `q` quits. Without a terminal (`svorm > log`, a service), `svorm` runs as
+`svorm peer`. Everything is in `~/svorm/` under `$HOME`; to run several peers on one machine, give each
+its own `HOME`.
 
-One `peer` process shares any number of files and shares on one port. When standard output is a
-terminal it shows a live screen. For several, that's a line each with its progress, speeds and
-peers (a share's line also says its version and any conflicts). For
-one file, it's the file and its progress, a map of the pieces (█ ours, ▓ partly ours or requested,
-░ missing), download and upload speeds, the tracker's last answer, and each connection with how
-much of the file it has and what moved over it.
-Ctrl-C stops the peer and gives the terminal back. With output going to a file or a pipe it prints
-nothing, as before.
+### Commands, for scripts and servers
 
-`PIECE_SIZE` is a power of two from 16384 to 1048576 (default 262144). Four settings come from
-the environment:
+```sh
+svorm tracker                  # HTTP tracker on port 18480, every interface
+svorm peer                     # the app's peer without a screen: shares ~/svorm/ and watches it
+svorm files                    # the files the tracker's catalog offers
+svorm get NAME                 # ~/svorm/NAME.swarm from the catalog, for a running peer
+svorm make NAME [PIECE_SIZE]   # a swarm file by hand, to hand to someone without the catalog
+svorm peer NAME...             # share only these: ~/svorm/NAME.swarm or shares
+svorm share NAME               # make ~/svorm/NAME/ a share owned here; prints its link
+svorm follow LINK NAME         # make ~/svorm/NAME/ follow the share of LINK
+```
+
+From the source, write `vo run src/main.vo --` for `svorm`. A share's link is `svorm:KEY@TRACKER`: the
+owner's public key and the tracker.
+
+`PIECE_SIZE` is a power of two from 16384 to 1048576 (default 262144). These come from the
+environment, before the app's settings:
 
 | Variable | Used by | Default |
 |---|---|---|
 | `SWARM_ANNOUNCE_MS` | tracker: how often peers announce | `30000` |
 | `SWARM_REQUEST_TIMEOUT_MS` | peer: how long a request may wait | `10000` |
-| `SWARM_PORT` | peer: the port to listen on, for port forwarding | a free port |
-| `SWARM_TRACKER` | the tracker URL (`http(s)://HOST[:PORT][/PATH]`) that make, a watching peer and share write in swarm files, and that files and get ask | `http://127.0.0.1:18480` |
+| `SWARM_PORT` | peer: the port to listen on, for port forwarding | the app's setting, or a free port |
+| `SWARM_TRACKER` | the tracker URL (`http(s)://HOST[:PORT][/PATH]`) written in swarm files and asked by files and get | the app's setting, or `http://127.0.0.1:18480` |
 
 ### On a network
 
@@ -91,31 +100,6 @@ takes each peer's IP from its connection: a peer that reaches it at 127.0.0.1 is
 127.0.0.1, so give `SWARM_TRACKER` the tracker's network address, never 127.0.0.1, when other
 machines join. A peer behind NAT can download, but others can only reach it if its port is
 forwarded: set `SWARM_PORT` and forward that port to the machine.
-
-### A shared folder
-
-```sh
-# the owner
-mkdir -p data/photos && cp -r ~/Pictures/2026 data/photos/
-SWARM_TRACKER=http://192.168.1.10:18480 vo run src/main.vo -- share photos   # prints svorm:…@http://…
-vo run src/main.vo -- peer
-
-# each follower
-vo run src/main.vo -- follow 'svorm:…@http://192.168.1.10:18480' photos
-vo run src/main.vo -- peer          # data/photos/ fills, and follows every change
-```
-
-### Example
-
-```sh
-vo run src/main.vo -- tracker &
-
-mkdir -p seed/data && cp big.iso seed/data/
-(cd seed && vo run ../src/main.vo -- make big.iso && vo run ../src/main.vo -- peer big.iso) &
-
-mkdir -p get/data && cp seed/data/big.iso.swarm get/data/
-(cd get && vo run ../src/main.vo -- peer big.iso)   # data/big.iso appears once every piece is in
-```
 
 ## Building a binary
 
@@ -132,6 +116,9 @@ voke build site   # the documentation site in build/site (site/), with its tools
 | File | What |
 |---|---|
 | `src/main.vo` | command line, settings, `make` |
+| `src/app.vo` | the app: its loop, keys done, the tracker it runs |
+| `src/ui.vo`, `src/views.vo`, `src/hints.vo` | the app's state and keys; its screen; its key hints |
+| `src/prefs.vo` | the app's settings in `~/svorm/.svorm/settings.json` |
 | `src/manifest.vo` | swarm files: build, encode, parse and check |
 | `src/wire.vo` | frames and BITFIELDs |
 | `src/rarest.vo` | rarest-first piece choice |
@@ -153,7 +140,7 @@ voke build site   # the documentation site in build/site (site/), with its tools
 | `src/shares.vo` | what the peer loop does for its shares |
 | `src/link.vo` | a connection and reading whole frames |
 | `src/identity.vo` | the peer's certificate: made once, its pin announced |
-| `src/watch.vo`, `src/auto.vo` | what a peer does about `data/`, and making and opening swarm files |
+| `src/watch.vo`, `src/auto.vo` | what a peer does about `~/svorm/`, and making and opening swarm files |
 | `src/fetch.vo` | `svorm files` and `svorm get` |
 | `src/tracker.vo` | the tracker's HTTP routes |
 | `src/catalog.vo` | the tracker's catalog of swarm files |

@@ -56,7 +56,7 @@ export fn render(
             new paint.Span {
                 style: value_style,
                 text: format(
-                    "data/{}  {} in {} pieces of {}",
+                    "~/svorm/{}  {} in {} pieces of {}",
                     name,
                     units.human(c.size),
                     c.n,

@@ -5,18 +5,18 @@ folder is what the share holds. Followers get every file, and follow every chang
 
 ## Owning a share
 
-Put the folder in `data/` and make it a share:
+Put the folder in `~/svorm/` and make it a share:
 
 ```console
-$ mkdir -p data/photos && cp -r ~/Pictures/2026 data/photos/
+$ mkdir -p ~/svorm/photos && cp -r ~/Pictures/2026 ~/svorm/photos/
 $ SWARM_TRACKER=http://192.168.1.10:18480 svorm share photos
 svorm:7d1c0f52b6e04a8f9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7@http://192.168.1.10:18480
 $ svorm peer
 ```
 
-`share` makes a key pair in `data/photos/.svorm/` and prints the share's **link**: `svorm:`, the public
+`share` makes a key pair in `~/svorm/photos/.svorm/` and prints the share's **link**: `svorm:`, the public
 key, `@`, and the tracker. Give the link to whoever should follow the share. The secret key stays in
-`data/photos/.svorm/secret`, readable by you only: whoever has it can change the share.
+`~/svorm/photos/.svorm/secret`, readable by you only: whoever has it can change the share.
 
 `svorm peer` runs the share. Every 5 seconds it looks through the folder, subfolders included. A file
 that is new or changed is hashed once it has not changed for 5 seconds, so one being copied in is
@@ -27,7 +27,7 @@ share's **index** (every file's path, size and piece hashes) and puts it on the 
 
 ```console
 $ svorm follow 'svorm:7d1c…c6d7@http://192.168.1.10:18480' photos
-data/photos follows the share: `svorm peer` keeps it in step
+~/svorm/photos follows the share: `svorm peer` keeps it in step
 $ svorm peer
 ```
 
@@ -53,12 +53,12 @@ is simply taken as the follower's own.
 
 | Path | Holds |
 |---|---|
-| `data/NAME/` | the share's files |
-| `data/NAME/.svorm/share.json` | the share's key and tracker |
-| `data/NAME/.svorm/secret` | the owner's secret key (the owner only) |
-| `data/NAME/.svorm/index.json` | the latest signed index |
-| `data/NAME/.svorm/files.json` | the files svorm hashed or put in place, with their size and time |
-| `data/NAME/.svorm/parts/` | pieces of files being downloaded |
+| `~/svorm/NAME/` | the share's files |
+| `~/svorm/NAME/.svorm/share.json` | the share's key and tracker |
+| `~/svorm/NAME/.svorm/secret` | the owner's secret key (the owner only) |
+| `~/svorm/NAME/.svorm/index.json` | the latest signed index |
+| `~/svorm/NAME/.svorm/files.json` | the files svorm hashed or put in place, with their size and time |
+| `~/svorm/NAME/.svorm/parts/` | pieces of files being downloaded |
 
 `.svorm` is never part of the share. Copying a share's folder with its `.svorm/secret` copies the
 right to change the share.

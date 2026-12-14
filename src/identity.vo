@@ -3,8 +3,12 @@
 import std.bytes;
 import std.fs;
 import std.tcp;
+import store;
 
-export const dir = "data/.svorm-peer/";
+# svorm's own files in ~/svorm/: the peer's certificate and the app's settings.
+export fn dir() -> str {
+    return store.root() + ".svorm/";
+}
 
 export record Identity {
     certificate: str;
@@ -14,11 +18,12 @@ export record Identity {
 
 # The peer's identity: the one kept in data/.svorm-peer/, or a new one kept there from now on.
 @spec("peer/identity")
-export fn load() -> result[Identity] uses file.read("data/"), file.write("data/"), entropy {
-    let id = new Identity { certificate: dir + "cert.pem", key: dir + "key.pem", pin: "" };
+export fn load() -> result[Identity]
+    uses file.read("home:svorm/"), file.write("home:svorm/"), entropy {
+    let id = new Identity { certificate: dir() + "cert.pem", key: dir() + "key.pem", pin: "" };
     if try fs.info(id.certificate) == fs.Info.missing or try fs.info(id.key) == fs.Info.missing {
         let made = try map_err(tcp.self_signed("svorm-peer"), tcp.tcp_error_text);
-        try fs.make_dir(dir);
+        try fs.make_dir(dir());
         try fs.write_private(id.key, bytes.from_text(made.key));
         try fs.write_atomic(id.certificate, bytes.from_text(made.certificate));
     }
@@ -28,8 +33,8 @@ export fn load() -> result[Identity] uses file.read("data/"), file.write("data/"
 
 @spec("peer/identity")
 test "an identity is made once and kept, its key readable by its user only"
-    uses file.read("data/"), file.write("data/"), file.delete("data/"), entropy {
-    let kept = value_or(fs.info(dir), fs.Info.missing) != fs.Info.missing;
+    uses file.read("home:svorm/"), file.write("home:svorm/"), file.delete("home:svorm/"), entropy {
+    let kept = value_or(fs.info(dir()), fs.Info.missing) != fs.Info.missing;
     let first = value_or(load(), new Identity { certificate: "", key: "", pin: "" });
     expect_eq(len(first.pin), 64);
     expect_eq(fs.mode(first.key), ok("600"));
@@ -37,7 +42,7 @@ test "an identity is made once and kept, its key readable by its user only"
     let again = value_or(load(), new Identity { certificate: "", key: "", pin: "" });
     expect_eq(again, first);
     if not kept {
-        expect_eq(fs.delete_tree(dir), ok());
+        expect_eq(fs.delete_tree(dir()), ok());
     }
 }
 

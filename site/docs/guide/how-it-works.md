@@ -21,7 +21,7 @@ tracker never sees file data; it only brings peers together.
 
 A peer that has a whole file offers its swarm file to the tracker. `svorm files` lists the files that at
 least one peer still announces, and `svorm get NAME` fetches a swarm file from there, checked as any
-swarm file is. A peer given no NAME also watches its `data/`, so putting a file there is all it takes to
+swarm file is. A peer given no NAME also watches its `~/svorm/`, so putting a file there is all it takes to
 share it; see [A first swarm](../start/first-swarm.md).
 
 ## Peers
@@ -64,12 +64,12 @@ does not hold up the end.
 
 | Path | Holds |
 |---|---|
-| `data/NAME` | the file, only ever whole |
-| `data/NAME.swarm` | its swarm file |
-| `data/.NAME.parts/` | the pieces checked so far, until the file is whole |
+| `~/svorm/NAME` | the file, only ever whole |
+| `~/svorm/NAME.swarm` | its swarm file |
+| `~/svorm/.NAME.parts/` | the pieces checked so far, until the file is whole |
 
-At start a peer checks `data/NAME` and the parts against the hashes, so it knows what it has. When the
-last piece is in, it puts the file together, replaces `data/NAME` with it and removes the parts.
+At start a peer checks `~/svorm/NAME` and the parts against the hashes, so it knows what it has. When the
+last piece is in, it puts the file together, replaces `~/svorm/NAME` with it and removes the parts.
 
 ## Bans
 

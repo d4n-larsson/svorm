@@ -1,0 +1,472 @@
+# The app: the peer for everything in ~/svorm/, with a screen you work with. Each turn it lets the peer
+# take a step, takes the keys pressed and does what they ask, asks the tracker for its files while
+# Browse is shown, and draws the screen when something changed or every 250 ms.
+import detail;
+import fetch;
+import folder;
+import item;
+import manifest;
+import meter;
+import peer;
+import prefs;
+import screen;
+import share;
+import state;
+import std.bytes;
+import std.http;
+import std.terminal;
+import std.text;
+import std.time;
+import std.web;
+import std.workers;
+import swarm;
+import tracker;
+import ui;
+import views;
+
+const draw_ms = 250;
+
+# How often Browse asks the tracker again by itself.
+const catalog_ms = 15000;
+
+record App {
+    p: peer.Peer;
+    u: ui.Ui;
+    prefs: prefs.Prefs;
+    catalog: list[tracker.FileInfo];
+    catalog_problem: str;
+    catalog_at: int;
+    # The worker that runs a tracker here, while it runs.
+    trackers: list[workers.Worker[int, str]];
+    drawn_at: int;
+}
+
+# Runs the app until q or Ctrl-C, then tells the trackers the peer leaves.
+@spec("app")
+export fn run(st: peer.Settings, pr: prefs.Prefs) -> result[void]
+    uses console, input, clock, random, serve, entropy, swarm.Disk, swarm.Net {
+    let p = try peer.start(st);
+    let a = new App {
+        p: p,
+        u: ui.new_ui(),
+        prefs: pr,
+        catalog: [],
+        catalog_problem: "",
+        catalog_at: 0,
+        trackers: [],
+        drawn_at: 0
+    };
+    if pr.run_tracker {
+        start_tracker(a);
+    }
+    screen.start(p.display);
+    while not http.stopping() and not a.u.quit {
+        try peer.step(p);
+        take_keys(a);
+        tracker_news(a);
+        if a.u.view == ui.browse_view and now_ms() >= a.catalog_at {
+            ask_catalog(a);
+        }
+        draw(a, false);
+    }
+    screen.stop(p.display);
+    terminal.line_mode();
+    for w in a.trackers {
+        workers.stop_worker(w);
+    }
+    return peer.leave_all(p);
+}
+
+# Takes the keys pressed since the last turn.
+fn take_keys(a: App) uses console, input, clock, random, serve, entropy, swarm.Disk, swarm.Net {
+    let none: list[workers.Worker[int, str]] = [];
+    while true {
+        match terminal.receive_key_or_first(none, workers.Wait.at_most(0)) {
+            case ok(got) {
+                match got {
+                    case key(k) {
+                        let m = model(a, 24, 80);
+                        for d in ui.on_key(a.u, k, views.rows_of(m)) {
+                            act(a, d);
+                        }
+                        no_share_details(a.u, m);
+                        draw(a, true);
+                    }
+                    case resized {
+                        draw(a, true);
+                    }
+                    case input_ended {
+                        set a.u.quit = true;
+                        return;
+                    }
+                    case arrival(_) {
+                    }
+                }
+            }
+            case err(_) {
+                return;
+            }
+        }
+    }
+}
+
+# Does what a key asked; what came of it goes to the message line.
+fn act(a: App, d: ui.Do) uses clock, random, serve, entropy, swarm.Disk, swarm.Net {
+    match d {
+        case get(i) {
+            set a.u.message = outcome(get_file(a, i));
+        }
+        case share(name) {
+            set a.u.message = outcome(make_share(a, name));
+        }
+        case follow(f) {
+            set a.u.message = outcome(follow_share(a, f.link, f.name));
+        }
+        case tracker(_), port(_), toggle_tracker {
+            set a.u.message = outcome(change(a, d));
+        }
+        case refresh {
+            set a.catalog_at = 0;
+        }
+        case show_link(i) {
+            set a.u.message = link_of(a.p.folders, i);
+        }
+    }
+}
+
+fn get_file(a: App, i: int) -> result[str] uses swarm.Disk, swarm.Net {
+    let shown = visible(a.catalog, a.u.filter);
+    if i >= len(shown) {
+        return ok("");
+    }
+    let name = try fetch.get(a.prefs.tracker, shown[i].id);
+    set a.p.next_watch = 0;
+    return ok("getting " + name + ": it shows in Files");
+}
+
+fn change(a: App, d: ui.Do) -> result[str] uses file.write, clock, random, serve {
+    let pr = try changed(a.prefs, d);
+    let said = try keep(a, pr);
+    set a.p.tracker = pr.tracker;
+    set a.catalog_at = 0;
+    if pr.run_tracker {
+        start_tracker(a);
+    } else {
+        stop_tracker(a);
+    }
+    return ok(said);
+}
+
+# The link of the share on row i of Shares.
+@spec("app/keys")
+fn link_of(folders: list[folder.Folder], i: int) -> str {
+    if i >= len(folders) {
+        return "";
+    }
+    return share.link_text(folders[i].key, folders[i].tracker);
+}
+
+# The settings after a change asked for in Settings, or why it is refused.
+@spec("app/settings")
+fn changed(pr: prefs.Prefs, d: ui.Do) -> result[prefs.Prefs] {
+    match d {
+        case tracker(url) {
+            return prefs.with_tracker(pr, url);
+        }
+        case port(typed) {
+            return prefs.with_port(pr, typed);
+        }
+        case toggle_tracker {
+            let out = clone(pr);
+            set out.run_tracker = not pr.run_tracker;
+            return ok(out);
+        }
+        case get(_), share(_), follow(_), refresh, show_link(_) {
+            return ok(pr);
+        }
+    }
+}
+
+# A share's line has no details: its files are in its folder.
+@spec("app/keys")
+fn no_share_details(u: ui.Ui, m: views.Model) {
+    let sel = u.selected[ui.files_view];
+    if u.detail and u.view == ui.files_view and sel < len(m.items) and m.items[sel].share {
+        set u.detail = false;
+        set u.message = "a share's files are in ~/svorm/" + m.items[sel].name + "; Shares has its link";
+    }
+}
+
+fn outcome(r: result[str]) -> str {
+    match r {
+        case ok(m) {
+            return m;
+        }
+        case err(e) {
+            return "error: " + e;
+        }
+    }
+}
+
+fn keep(a: App, pr: prefs.Prefs) -> result[str] uses file.write {
+    try prefs.save(pr);
+    set a.prefs = pr;
+    return ok("saved");
+}
+
+fn make_share(a: App, name: str) -> result[str] uses entropy, swarm.Disk {
+    if not manifest.valid_name(name) {
+        return err("a name is 1 to 64 of A-Z a-z 0-9 . _ -, not starting with a dot");
+    }
+    let _ = try folder.create_owner(name, a.prefs.tracker);
+    if not any(a.p.folders, fn(f) => f.name == name) {
+        push(a.p.folders, try folder.open(name));
+    }
+    return ok(
+        "~/svorm/" + name + "/ is a share: give its link, below, to whoever should follow it"
+    );
+}
+
+fn follow_share(a: App, link: str, name: str) -> result[str] uses swarm.Disk {
+    if not manifest.valid_name(name) {
+        return err("a name is 1 to 64 of A-Z a-z 0-9 . _ -, not starting with a dot");
+    }
+    try folder.create_follower(name, link);
+    if not any(a.p.folders, fn(f) => f.name == name) {
+        push(a.p.folders, try folder.open(name));
+    }
+    return ok("~/svorm/" + name + "/ follows the share");
+}
+
+# Runs a tracker here in a worker of its own, as `svorm tracker` does.
+@spec("app/tracker")
+fn start_tracker(a: App) uses clock, random, serve {
+    if len(a.trackers) > 0 {
+        return;
+    }
+    match tracker_worker() {
+        case ok(w) {
+            set a.trackers = [w];
+        }
+        case err(e) {
+            set a.u.message = "error: the tracker did not start: " + workers.worker_error_text(e);
+        }
+    }
+}
+
+# A worker that serves the tracker on port 18480 until it is stopped; it says why when it cannot.
+fn tracker_worker() -> result[workers.Worker[int, str], workers.WorkerError]
+    uses clock, random, serve {
+    let body: fn(workers.Link[int, str]) uses clock, random, serve = fn(link) {
+        let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(30000));
+        match web.serve_app("0.0.0.0:18480", 1, setup, tracker.app()) {
+            case ok() {
+            }
+            case err(e) {
+                match workers.emit(link, e) {
+                    case ok(), err(_) {
+                    }
+                }
+            }
+        }
+    };
+    return workers.start_worker(body);
+}
+
+@spec("app/tracker")
+fn stop_tracker(a: App) {
+    for w in a.trackers {
+        workers.stop_worker(w);
+    }
+    set a.trackers = [];
+}
+
+# What the tracker worker said: it ends only when it could not serve.
+fn tracker_news(a: App) {
+    for w in a.trackers {
+        match workers.receive(w, workers.Wait.at_most(0)) {
+            case ok(why) {
+                set a.u.message = "error: the tracker here stopped: " + why;
+                stop_tracker(a);
+            }
+            case err(e) {
+                if e != workers.WorkerError.timed_out {
+                    set a.u.message = "error: the tracker here stopped";
+                    stop_tracker(a);
+                }
+            }
+        }
+    }
+}
+
+fn ask_catalog(a: App) uses clock, swarm.Net {
+    set a.catalog_at = now_ms() + catalog_ms;
+    match fetch.catalog(a.prefs.tracker) {
+        case ok(files) {
+            set a.catalog = files;
+            set a.catalog_problem = "";
+        }
+        case err(e) {
+            set a.catalog = [];
+            set a.catalog_problem = "cannot reach the tracker at " + a.prefs.tracker + ": " + e;
+        }
+    }
+}
+
+# The files of the catalog whose name has the filter in it, case ignored.
+@spec("app/keys")
+export fn visible(files: list[tracker.FileInfo], wanted: str) -> list[tracker.FileInfo] {
+    let f = lower(wanted);
+    return filter(files, fn(x) => text.contains(lower(x.name), f));
+}
+
+fn model(a: App, rows: int, cols: int) -> views.Model uses clock {
+    let m = model_of(
+        a.u,
+        peer.items(a.p),
+        peer.all_swarms(a.p),
+        a.catalog,
+        a.catalog_problem,
+        a.p.folders
+    );
+    set m.prefs = a.prefs;
+    set m.tracker_running = len(a.trackers) > 0;
+    set m.port = a.p.listener.port;
+    let sel = a.u.selected[ui.files_view];
+    if a.u.detail and sel < len(m.items) and not m.items[sel].share {
+        for s in peer.all_swarms(a.p) {
+            if s.name == m.items[sel].name and s.folder < 0 {
+                set m.detail = detail.render(
+                    a.p.display.started,
+                    s.meter,
+                    s.c,
+                    s.name,
+                    now_ms(),
+                    rows,
+                    cols
+                );
+            }
+        }
+    }
+    return m;
+}
+
+# What the screen shows of the peer's files, the catalog and the shares.
+@spec("app")
+fn model_of(
+    u: ui.Ui,
+    items: list[item.Item],
+    swarms: list[swarm.Swarm],
+    catalog: list[tracker.FileInfo],
+    problem: str,
+    folders: list[folder.Folder]
+) -> views.Model {
+    let shown = visible(catalog, u.filter);
+    let names = map(swarms, fn(s) => s.name);
+    let m = new views.Model {
+        items: items,
+        detail: [],
+        catalog: shown,
+        have: map(shown, fn(f) => any(names, fn(n) => n == f.name)),
+        catalog_problem: problem,
+        shares: map(
+            folders,
+            fn(f) => new views.ShareRow {
+                name: f.name,
+                owner: folder.is_owner(f),
+                version: f.index.version,
+                note: text.replace(folder.note_of(f), "owner, ", ""),
+                link: share.link_text(f.key, f.tracker)
+            }
+        ),
+        prefs: prefs.defaults(),
+        tracker_running: false,
+        port: 0,
+        down_s: 0,
+        up_s: 0
+    };
+    for it in items {
+        set m.down_s = m.down_s + it.down_s;
+        set m.up_s = m.up_s + it.up_s;
+    }
+    return m;
+}
+
+# Draws the screen when something changed, else at most every draw_ms.
+fn draw(a: App, now_too: bool) uses console, clock {
+    if not now_too and now_ms() - a.drawn_at < draw_ms {
+        return;
+    }
+    set a.drawn_at = now_ms();
+    for s in peer.all_swarms(a.p) {
+        meter.measure(s.meter, now_ms());
+    }
+    let z = value_or(terminal.size(), new terminal.Size { rows: 24, columns: 80 });
+    let m = model(a, z.rows, z.columns);
+    ui.clamp(a.u, views.rows_of(m));
+    write(screen.as_screen(views.render(a.u, m, z.rows, z.columns)));
+}
+
+@spec("app/tracker")
+test "the tracker here answers once started, and not after it is stopped"
+    uses net, clock, random, serve {
+    let w = value_or(tracker_worker(), new workers.Worker { id: -1 });
+    var answered = false;
+    for _ in 0..40 {
+        match http.send("GET", "http://127.0.0.1:18480/health/live", [], "", 500) {
+            case ok(r) {
+                set answered = r.status == 200;
+                break;
+            }
+            case err(_) {
+                time.sleep(100);
+            }
+        }
+    }
+    expect(answered);
+    workers.stop_worker(w);
+    expect(
+        http.send("GET", "http://127.0.0.1:18480/health/live", [], "", 500) != ok(new http.Response {
+            status: 200,
+            headers: [],
+            body: "ok"
+        })
+    );
+}
+
+@spec("app", "app/keys", "app/settings")
+test "the catalog filtered, settings changed, a share's link and what the screen shows" {
+    let a = new tracker.FileInfo { id: "a", name: "Debian.iso", size: 7, peers: 3 };
+    let b = new tracker.FileInfo { id: "b", name: "holiday.mp4", size: 3, peers: 1 };
+    expect_eq(visible([a, b], ""), [a, b]);
+    expect_eq(visible([a, b], "deb"), [a]);
+    expect_eq(visible([a, b], "x"), []);
+    let pr = prefs.defaults();
+    let on = clone(pr);
+    set on.run_tracker = true;
+    expect_eq(changed(pr, ui.Do.toggle_tracker), ok(on));
+    expect_eq(changed(on, ui.Do.toggle_tracker), ok(pr));
+    expect_eq(changed(pr, ui.Do.tracker("ftp://x")), err(
+        "not a tracker URL (http:// or https://, a host, a port, a path): ftp://x"
+    ));
+    let moved = clone(pr);
+    set moved.port = 6881;
+    expect_eq(changed(pr, ui.Do.port("6881")), ok(moved));
+    expect_eq(changed(pr, ui.Do.refresh), ok(pr));
+    expect_eq(link_of([], 0), "");
+    let u = ui.new_ui();
+    set u.filter = "deb";
+    let s = swarm.open_sample("Debian.iso", state.new_core(
+        manifest.build("Debian.iso", bytes.from_text("abc"), 16384),
+        5000,
+        1500
+    ));
+    let it = item.file_item(s);
+    set it.down_s = 300;
+    set it.up_s = 20;
+    let m = model_of(u, [it, it], [s], [a, b], "", []);
+    expect_eq(m.catalog, [a]);
+    expect_eq(m.have, [true]);
+    expect_eq([m.down_s, m.up_s], [600, 40]);
+    expect_eq(m.shares, []);
+}
