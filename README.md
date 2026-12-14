@@ -7,7 +7,8 @@ BitTorrent. `make` cuts a file into pieces and writes a swarm file with their SH
 tells peers about each other. Peers download the pieces they lack in 16 KiB blocks from several peers
 at once (rarest first, and from every peer that has them at the end), check every piece against its
 hash, ban peers that send bad data, and keep serving once they have the whole file. Each uploads to
-4 peers at a time: the 3 that send it the most, and one chosen at random (tit-for-tat).
+4 peers at a time: the 3 that send it the most, and one chosen at random (tit-for-tat). Peers talk
+over TLS, each known by its certificate's fingerprint, which the tracker lists.
 
 A **share** is a folder kept in step on every machine that follows it: its owner's peer notices
 files that are added, changed or removed, signs a new version of the folder's index, and the
@@ -139,6 +140,7 @@ voke build site   # the documentation site in build/site (site/), with its tools
 | `src/owner.vo`, `src/follower.vo` | the owner's scan and new versions; a follower taking them |
 | `src/shares.vo` | what the peer loop does for its shares |
 | `src/link.vo` | a connection and reading whole frames |
+| `src/identity.vo` | the peer's certificate: made once, its pin announced |
 | `src/tracker.vo` | the tracker's HTTP routes |
 | `src/announce.vo`, `src/shelf.vo` | an announce, read and checked; the shares' signed indexes |
 | `site/` | the documentation site (MkDocs), published by `.github/workflows/pages.yml` |

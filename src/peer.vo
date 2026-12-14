@@ -3,6 +3,7 @@
 import choke;
 import core;
 import folder;
+import identity;
 import item;
 import link;
 import manifest;
@@ -33,7 +34,13 @@ export record Settings {
 # The longest a step waits for something to read or accept, so that timeouts, requests after a BUSY
 # and announces are never late by more.
 const wait_ms = 100;
-const dial_ms = 500;
+
+# A dial includes the TLS handshake: a few round trips.
+const dial_ms = 1500;
+
+# ponytail: vo's tcp.accept does a TLS listener's handshake within its limit, so a client that connects
+# and stays silent holds the loop this long; asked for a handshake that does not block accept (vo).
+const accept_ms = 1000;
 
 # The most connections over all swarms: tcp.wait takes 256 at most, the listener included.
 const max_wires = 250;
@@ -44,6 +51,8 @@ record Peer {
     next_swarm: int;
     folders: list[folder.Folder];
     listener: tcp.Listener;
+    # This peer's pin, announced with every swarm.
+    pin: str;
     wires: map[int, link.Wire];
     next_id: int;
     timeout_ms: int;
@@ -51,9 +60,12 @@ record Peer {
 }
 
 # Runs the peer until SIGTERM or Ctrl-C, then tells the trackers it leaves.
-export fn run(st: Settings) -> result[void] uses console, clock, random, swarm.Disk, swarm.Net {
+export fn run(st: Settings) -> result[void]
+    uses console, clock, random, entropy, swarm.Disk, swarm.Net {
+    let id = try identity.load();
+    let tls = try http.tls(format("0.0.0.0:{}", st.port), id.certificate, id.key);
     let l = try map_err(
-        tcp.listen(format("0.0.0.0:{}", st.port)),
+        tcp.listen(tls),
         fn(e) => format("cannot listen on port {}: {}", st.port, tcp.tcp_error_text(e))
     );
     let folders = new list[folder.Folder];
@@ -65,6 +77,7 @@ export fn run(st: Settings) -> result[void] uses console, clock, random, swarm.D
         next_swarm: 1,
         folders: folders,
         listener: l,
+        pin: id.pin,
         wires: new map[int, link.Wire],
         next_id: 1,
         timeout_ms: st.timeout_ms,
@@ -89,7 +102,7 @@ fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm
         screen.draw(p.display, all_swarms(p), items(p), p.listener.port, now_ms());
     }
     for s in all_swarms(p) {
-        swarm.leave(s);
+        swarm.leave(s, p.pin);
     }
     for id in keys(p.wires) {
         close_link(p, id);
@@ -115,11 +128,11 @@ fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
             try finish(p, s);
         }
         if now_ms() >= s.next_announce {
-            swarm.announce(s, now_ms());
+            swarm.announce(s, p.pin, now_ms());
         }
         match next_dial(s, len(p.wires)) {
             case some(e) {
-                dial(p, k, e.ip, e.port);
+                dial(p, k, e);
             }
             case none {
             }
@@ -195,7 +208,7 @@ fn drop_swarm(p: Peer, k: int) uses swarm.Disk, swarm.Net {
         }
     }
     let s = p.swarms[k];
-    swarm.leave(s);
+    swarm.leave(s, p.pin);
     if s.folder >= 0 and s.parts != "" {
         match fs.delete_tree(s.parts) {
             case ok(), err(_) {
@@ -245,7 +258,7 @@ fn finish(p: Peer, s: swarm.Swarm) -> result[void] uses swarm.Disk {
 
 # A connection to us: its swarm is known from its HELLO.
 fn accept_one(p: Peer) uses clock, swarm.Net {
-    match tcp.accept(p.listener, 1) {
+    match tcp.accept(p.listener, accept_ms) {
         case ok(conn) {
             if len(p.wires) >= max_wires {
                 tcp.close_conn(conn);
@@ -264,8 +277,12 @@ fn accept_one(p: Peer) uses clock, swarm.Net {
     }
 }
 
-fn dial(p: Peer, k: int, ip: str, port: int) uses clock, swarm.Net {
-    match tcp.connect(ip, port, dial_ms) {
+# Dials a listed peer over TLS, only when its certificate has the pin the tracker listed.
+@spec("wire")
+fn dial(p: Peer, k: int, e: swarm.Entry) uses clock, swarm.Net {
+    let ip = e.ip;
+    let port = e.port;
+    match tcp.connect_pinned(ip, port, e.pin, dial_ms) {
         case ok(conn) {
             let id = p.next_id;
             set p.next_id = id + 1;
@@ -420,8 +437,8 @@ test "a connection to us belongs to the swarm its HELLO names" {
 @spec("peer/addresses")
 test "one listed peer is dialed each step, when it is unknown and there is room" {
     let s = sample_swarm("a.bin", "aaaa");
-    let e1 = new swarm.Entry { ip: "10.0.0.1", port: 7001, left: 0 };
-    let e2 = new swarm.Entry { ip: "10.0.0.2", port: 7002, left: 0 };
+    let e1 = new swarm.Entry { ip: "10.0.0.1", port: 7001, pin: "", left: 0 };
+    let e2 = new swarm.Entry { ip: "10.0.0.2", port: 7002, pin: "", left: 0 };
     set s.to_dial = [e1, e2];
     expect_eq(next_dial(s, 0), option.Option.some(e1));
     expect_eq(s.to_dial, [e2]);

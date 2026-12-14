@@ -1,0 +1,47 @@
+# A peer's identity: a self-signed certificate and its key, made once in data/.svorm-peer/ and kept. Its
+# pin, the certificate's SHA-256, is how other peers check that they reached this peer.
+import std.bytes;
+import std.fs;
+import std.tcp;
+
+export const dir = "data/.svorm-peer/";
+
+export record Identity {
+    certificate: str;
+    key: str;
+    pin: str;
+}
+
+# The peer's identity: the one kept in data/.svorm-peer/, or a new one kept there from now on.
+@spec("peer/identity")
+export fn load() -> result[Identity] uses file.read("data/"), file.write("data/"), entropy {
+    let id = new Identity { certificate: dir + "cert.pem", key: dir + "key.pem", pin: "" };
+    if try fs.info(id.certificate) == fs.Info.missing or try fs.info(id.key) == fs.Info.missing {
+        let made = try map_err(tcp.self_signed("svorm-peer"), tcp.tcp_error_text);
+        try fs.make_dir(dir);
+        try fs.write_atomic(id.key, bytes.from_text(made.key));
+        try fs.set_mode(id.key, "600");
+        try fs.write_atomic(id.certificate, bytes.from_text(made.certificate));
+    }
+    set id.pin = try map_err(tcp.fingerprint(try read_file(id.certificate)), tcp.tcp_error_text);
+    return ok(id);
+}
+
+@spec("peer/identity")
+test "an identity is made once and kept, its key readable by its user only"
+    uses file.read("data/"), file.write("data/"), file.delete("data/"), entropy {
+    let kept = value_or(fs.info(dir), fs.Info.missing) != fs.Info.missing;
+    let first = value_or(load(), new Identity { certificate: "", key: "", pin: "" });
+    expect_eq(len(first.pin), 64);
+    expect_eq(fs.mode(first.key), ok("600"));
+    expect_eq(fingerprint_of(first), first.pin);
+    let again = value_or(load(), new Identity { certificate: "", key: "", pin: "" });
+    expect_eq(again, first);
+    if not kept {
+        expect_eq(fs.delete_tree(dir), ok());
+    }
+}
+
+fn fingerprint_of(id: Identity) -> str uses file.read {
+    return value_or(tcp.fingerprint(value_or(read_file(id.certificate), "")), "");
+}

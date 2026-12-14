@@ -23,22 +23,23 @@ HTTP on port 18480.
 ### `POST /announce`
 
 ```json
-{"swarm": "47fff4c1…a3c1", "port": 6881, "left": 7340032}
+{"swarm": "47fff4c1…a3c1", "port": 6881, "pin": "f2625f21…4b3b", "left": 7340032}
 ```
 
-Records that the peer at the request's IP address and `port` shares `swarm` and lacks `left` bytes.
+Records that the peer at the request's IP address and `port`, whose certificate's SHA-256 is `pin`,
+shares `swarm` and lacks `left` bytes.
 `"stopped": true` removes it instead. The answer lists the other peers of the swarm, never the one
 announcing, 50 at random when there are more:
 
 ```json
-{"interval_ms": 30000, "peers": [{"ip": "192.168.1.20", "port": 40221, "left": 0}]}
+{"interval_ms": 30000, "peers": [{"ip": "192.168.1.20", "port": 40221, "pin": "8c7fd16c…f17d", "left": 0}]}
 ```
 
 | Status | When |
 |---|---|
 | 200 | recorded |
-| 400 | the body is not a JSON object, or `swarm`, `port` or `left` is missing or of the wrong type, or `stopped` is not true or false |
-| 422 | `swarm` is not 64 lowercase hex digits, `port` is not 1 to 65535, or `left` is negative |
+| 400 | the body is not a JSON object, or `swarm`, `port`, `pin` or `left` is missing or of the wrong type, or `stopped` is not true or false |
+| 422 | `swarm` or `pin` is not 64 lowercase hex digits, `port` is not 1 to 65535, or `left` is negative |
 | 429 | a new peer from an IP address that has 64 |
 | 503 | a new peer when the tracker knows 100000 |
 
@@ -86,7 +87,9 @@ A link is `svorm:KEY@TRACKER`.
 
 ## Between peers
 
-TCP, in frames: a 4-byte big-endian length *L*, then *L* bytes, the first the kind, the rest the payload.
+TLS: each peer serves its port with its own self-signed certificate, and a dialer goes on only when that
+certificate's SHA-256 is the pin the tracker listed. Inside, frames: a 4-byte big-endian length *L*, then
+*L* bytes, the first the kind, the rest the payload.
 Indexes are 4-byte big-endian.
 
 | Kind | Name | Payload |

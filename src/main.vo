@@ -79,7 +79,7 @@ fn run_tracker() -> result[void] uses clock, random, env(announce_var), serve("0
 }
 
 fn run_peer(given: list[str]) -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(timeout_var, port_var), serve {
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(timeout_var, port_var), serve, entropy {
     let timeout_ms = try setting(timeout_var, env(timeout_var), 10000);
     let port = try port_setting(env(port_var));
     let listing = try map_err(fs.list_dir("data/"), fn(e) => "cannot read data/: " + e);

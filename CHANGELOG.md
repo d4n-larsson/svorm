@@ -3,6 +3,12 @@
 Each release's section is its notes on GitHub. Binaries for Linux on x86-64, ARM64 and RISC-V 64 are
 on each [release](https://github.com/d4n-larsson/svorm/releases), with `SHA256SUMS`.
 
+## Unreleased
+
+- **Encryption.** Peers talk over TLS. Each peer makes a self-signed certificate once in
+  `data/.svorm-peer/`; its fingerprint (pin) goes with every announce, the tracker lists it, and a peer
+  dials another only when its certificate has that pin. Not compatible with 0.1.0 peers or trackers.
+
 ## 0.1.0
 
 The first release.

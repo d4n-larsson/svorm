@@ -43,6 +43,7 @@ export record Swarm {
 export record Entry {
     ip: str;
     port: int;
+    pin: str;
     left: int;
 }
 
@@ -225,11 +226,12 @@ export fn block_frame(s: Swarm, i: int, b: int) -> bytes uses file.read {
     }
 }
 
-fn announce_body(c: state.Core, stopped: bool) -> str {
+fn announce_body(c: state.Core, pin: str, stopped: bool) -> str {
     let fields = format(
-        "\"swarm\": \"{}\", \"port\": {}, \"left\": {}",
+        "\"swarm\": \"{}\", \"port\": {}, \"pin\": \"{}\", \"left\": {}",
         bytes.to_hex(c.id),
         c.port,
+        pin,
         store.left(c)
     );
     if stopped {
@@ -244,8 +246,8 @@ fn parse_listing(body: str) -> result[Listing] {
 
 # Tells the tracker where we are and what we lack, and takes the peers it lists to dial. After a
 # failure it waits retry_ms, so a tracker that does not answer does not hold every step.
-export fn announce(s: Swarm, now: int) uses Net {
-    match post_announce(s, false) {
+export fn announce(s: Swarm, pin: str, now: int) uses Net {
+    match post_announce(s, pin, false) {
         case ok(found) {
             set s.answered = true;
             set s.interval_ms = found.interval_ms;
@@ -262,22 +264,22 @@ export fn announce(s: Swarm, now: int) uses Net {
 }
 
 # Tells a tracker that answered the last announce that we leave.
-export fn leave(s: Swarm) uses Net {
+export fn leave(s: Swarm, pin: str) uses Net {
     if s.answered {
-        match post_announce(s, true) {
+        match post_announce(s, pin, true) {
             case ok(_), err(_) {
             }
         }
     }
 }
 
-fn post_announce(s: Swarm, stopped: bool) -> result[Listing] uses Net {
+fn post_announce(s: Swarm, pin: str, stopped: bool) -> result[Listing] uses Net {
     let headers = [new http.Header { name: "Content-Type", value: "application/json" }];
     let r = try http.send(
         "POST",
         s.tracker + "/announce",
         headers,
-        announce_body(s.c, stopped),
+        announce_body(s.c, pin, stopped),
         2000
     );
     return parse_listing(r.body);

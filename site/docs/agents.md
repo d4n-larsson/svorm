@@ -10,14 +10,15 @@ $ svorm make NAME                         # data/NAME -> data/NAME.swarm; stdout
 $ svorm tracker &                         # port 18480, every interface
 $ svorm peer > /dev/null &                # every data/*.swarm; draws nothing when not a terminal
 $ test -f data/NAME && echo complete      # data/NAME exists only when whole and checked
-$ curl -s localhost:18480/swarms/ID       # {"peers": [{"ip", "port", "left"}...]}
+$ curl -s localhost:18480/swarms/ID       # {"peers": [{"ip", "port", "pin", "left"}...]}
 $ kill $!                                 # SIGTERM: the peer tells the tracker and stops
 ```
 
 - **Decide by exit status.** 0 done or stopped by a signal, 1 an error (one line `error: ...` on
   stderr), 2 a wrong command line (usage on stderr).
-- **Everything is in `data/`** of the directory a command runs in: `NAME`, `NAME.swarm`, and
-  `.NAME.parts/` while a file is incomplete. Run each peer of one machine in its own directory.
+- **Everything is in `data/`** of the directory a command runs in: `NAME`, `NAME.swarm`,
+  `.NAME.parts/` while a file is incomplete, and `.svorm-peer/` with the peer's certificate (its
+  identity; peers talk over TLS, pinned to it). Run each peer of one machine in its own directory.
 - **Completion:** `data/NAME` appears only when every piece is in and checked; `left` in the tracker's
   listing is 0 for a peer that has the whole file.
 - **Restarting is safe,** `kill -9` included: a piece is on disk before it is announced, and a peer

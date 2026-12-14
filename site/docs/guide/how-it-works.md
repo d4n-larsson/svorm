@@ -10,13 +10,17 @@ swarm.
 ## The tracker
 
 The tracker is a small HTTP server that keeps, for each swarm id, the peers that announced it: their IP
-address, as the tracker sees the connection, their listening port, and how many bytes they still lack.
+address, as the tracker sees the connection, their listening port, the pin of their certificate, and how
+many bytes they still lack.
 
 A peer announces when it starts, then every 30 seconds, and once more when it stops. Each answer lists
 up to 50 other peers of the swarm. A peer that has not announced for three intervals is forgotten. The
 tracker never sees file data; it only brings peers together.
 
 ## Peers
+
+Peers talk over TLS. A peer dials another only when that peer's certificate has the pin the tracker
+listed, so the connection is encrypted and goes to the peer the tracker meant.
 
 Each peer dials the peers the tracker lists, one each step so that one that never answers does not hold
 up the rest. A peer that connects to it says in its first message which swarm it wants, so one port

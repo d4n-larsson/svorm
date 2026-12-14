@@ -2,6 +2,7 @@
 announce.vo:int_member pure
 announce.vo:is_hex_id pure
 announce.vo:read pure
+announce.vo:text_member pure
 announce.vo:unfit pure
 choke.vo:contains pure
 choke.vo:getter pure
@@ -77,6 +78,9 @@ follower.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data
 follower.vo:put_empty uses file.read("data/"), file.write("data/"), file.delete("data/")
 follower.vo:swarm_id_of pure
 follower.vo:test "a follower deletes or replaces only its own unchanged files, and leaves the rest as conflicts" pure
+identity.vo:fingerprint_of uses file.read
+identity.vo:load uses file.read("data/"), file.write("data/"), entropy
+identity.vo:test "an identity is made once and kept, its key readable by its user only" uses file.read("data/"), file.write("data/"), file.delete("data/"), entropy
 item.vo:file_item pure
 item.vo:share_item pure
 item.vo:sum_of pure
@@ -94,7 +98,7 @@ main.vo:piece_size_arg pure
 main.vo:port_setting pure
 main.vo:run_follow uses console, file.read("data/"), file.write("data/"), file.delete("data/")
 main.vo:run_make uses console, file.read, file.write, env("SWARM_TRACKER")
-main.vo:run_peer uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS"), serve
+main.vo:run_peer uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS"), serve, entropy
 main.vo:run_share uses console, file.read("data/"), file.write("data/"), file.delete("data/"), env("SWARM_TRACKER"), entropy
 main.vo:run_tracker uses clock, random, env("SWARM_ANNOUNCE_MS"), serve("0.0.0.0:18480")
 main.vo:setting pure
@@ -155,7 +159,7 @@ peer.vo:next_dial pure
 peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
 peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
 peer.vo:reconcile uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
-peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
+peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve, entropy
 peer.vo:sample_swarm pure
 peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve
 peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, serve

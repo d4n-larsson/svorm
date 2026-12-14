@@ -46,10 +46,24 @@ back what it downloads, over the connections it opened.
 
 A tracker at its limits answers 429 (too many from one address) or 503 (full).
 
+## Encryption
+
+Everything between peers goes over TLS. Each peer makes a self-signed certificate once and keeps it in
+`data/.svorm-peer/`, with its key readable by you only. The certificate's SHA-256, its **pin**, is the
+peer's identity: a peer announces its pin with every swarm, the tracker lists it, and a peer dials
+another only when the certificate it is shown has the pin the tracker listed. Someone between two
+peers sees only encrypted bytes, and cannot pose as either.
+
+The pins come from the tracker, so the tracker is what vouches for them. Use an `https://` tracker when
+the network between a peer and the tracker is not to be trusted. A new certificate is a new identity:
+delete `data/.svorm-peer/` and the peer makes another at its next start.
+
 ## What is not there yet
 
-- Traffic is not encrypted, between peers or to an `http://` tracker. The hashes keep the content
-  right, not private.
+- Anyone who has a swarm file or a share's link can join it: encryption keeps the bytes from those
+  in between, not from members.
+- Anyone announcing from the same IP address as a peer can replace its pin at the tracker, which stops
+  others from reaching that peer until it announces again (at most one interval).
 - Peers need a tracker: there is no DHT or peer exchange.
 - A peer does not notice when the tracker lists it to itself under another address; the connection
   just carries nothing.
