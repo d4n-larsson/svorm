@@ -1,6 +1,7 @@
 import std.bytes;
 import std.http;
 import std.json;
+import std.text;
 import std.time;
 import std.web;
 
@@ -63,11 +64,14 @@ export fn app() -> web.App[Tracker, uses clock, random] {
     ]);
 }
 
-# The IP address a request came from.
-# ponytail: vo's http.Request does not carry the client's address yet, so every peer is 127.0.0.1 and
-# svorm works on one machine only; read it from the request once vo has it (asked for as req.peer).
+# The IP address a request came from: its connection's "IP:port" without the port.
+@spec("tracker")
 fn client_ip(req: http.Request) -> str {
-    return "127.0.0.1";
+    let colon = text.rfind(req.peer, ":");
+    if colon < 0 {
+        return req.peer;
+    }
+    return slice(req.peer, 0, colon);
 }
 
 fn live(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response] {
@@ -269,7 +273,9 @@ const sid = "b6d81b360a5672d80c27430f39153e2c4a2c1d2e3f4a5b6c7d8e9f0a1b2c3d4e";
 const other = "0000000000000000000000000000000000000000000000000000000000000001";
 
 fn call(t: Tracker, method: str, path: str, body: str) -> http.BytesResponse uses clock, random {
-    let req = web.bytes_request(web.request(method, path, ""), bytes.from_text(body));
+    let r = web.request(method, path, "");
+    set r.peer = "127.0.0.1:50000";
+    let req = web.bytes_request(r, bytes.from_text(body));
     return web.handle_bytes(app(), t, req);
 }
 
@@ -382,6 +388,9 @@ fn ip_of(i: int) -> str {
 
 @spec("tracker/announce", "tracker/limits")
 test "peers are told apart by IP and port, at most 50 are listed, and the tracker has limits" {
+    let r = web.request("POST", "/announce", "");
+    set r.peer = "10.0.0.2:51234";
+    expect_eq(client_ip(r), "10.0.0.2");
     let t = new_tracker(500);
     let _ = answer(t, "10.0.0.1", entry(6881, 0), 0, 1);
     expect_eq(others(answer(t, "10.0.0.2", entry(6881, 5), 0, 1)), [

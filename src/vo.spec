@@ -53,6 +53,4 @@ screen On a terminal a peer draws a live screen, at most every 250 ms and never 
 #   connections), starting to download within a second;
 #   a swarm whose only seeder sends each piece once completes, the peers trading the rest;
 #   Ctrl-C gives the terminal back after the screen, and on a pipe or a file nothing is drawn;
-#   the tracker takes a peer's IP from its connection. This waits for a vo whose http.Request carries
-#   the client's address: until then every peer is 127.0.0.1 to the tracker, so svorm works on one
-#   machine only.
+#   peers on two machines find each other through the tracker and trade pieces.

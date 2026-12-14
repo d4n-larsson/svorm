@@ -39,11 +39,11 @@ the environment:
 The tracker listens on port 18480 and each peer on a free port, both on every network interface.
 The tracker lists peers by IP and port, at most 50 at a time, and holds at most 100000 peers, 64 per
 IP. To share across machines, run `make` with `SWARM_TRACKER` set to an address the other machines
-can reach, for example `SWARM_TRACKER=http://192.168.1.10:18480`.
-
-**Not yet across machines:** the tracker has to see each peer's IP address. vo's HTTP server doesn't
-pass the client's address to handlers yet, so every peer is 127.0.0.1 to the tracker
-(`client_ip` in `src/tracker.vo`). Until vo supports it, svorm works on one machine only.
+can reach, for example `SWARM_TRACKER=http://192.168.1.10:18480`. The tracker
+takes each peer's IP from its connection: a peer that reaches it at 127.0.0.1 is listed as
+127.0.0.1, so give `SWARM_TRACKER` the tracker's network address, never 127.0.0.1, when other
+machines join. A peer behind NAT can download, but others can only reach it if its port is
+forwarded.
 
 ### Example
 
