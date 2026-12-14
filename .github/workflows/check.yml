@@ -1,0 +1,42 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VO_VERSION: v0.30.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install vo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/vo"
+          cd "$RUNNER_TEMP/vo"
+          gh release download "$VO_VERSION" -R d4n-larsson/volang -p vo-linux-x86_64 -p SHA256SUMS
+          grep ' vo-linux-x86_64$' SHA256SUMS | sha256sum -c -
+          install -m 755 vo-linux-x86_64 /usr/local/bin/vo
+          vo version
+
+      - name: vo check
+        run: vo check src/main.vo
+
+      - name: vo fmt --check
+        run: vo fmt --check src
+
+      - name: vo test
+        run: vo test src/main.vo
+
+      - name: Acceptance check
+        run: VO=vo python3 docs/acceptance/check.py
