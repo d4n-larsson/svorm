@@ -1,0 +1,122 @@
+# What a peer given no NAME does about data/: files to hash and share, swarm files to share, files that
+# changed, and files and swarm files that went.
+import manifest;
+
+# How long a file must stay unchanged before it is hashed, so that one being copied in is not shared half.
+export const settle_ms = 5000;
+
+# A file in data/ (not a swarm file): its NAME, size and time.
+export record Seen {
+    name: str;
+    size: int;
+    at: int;
+}
+
+# A file the peer shares on its own: whether it has it whole, and the file's time when it did.
+export record Open {
+    name: str;
+    whole: bool;
+    stamp: int;
+}
+
+export variant Act {
+    # Hash the file, write its swarm file and share it.
+    make(Seen);
+    # Share data/NAME.swarm.
+    open(str);
+    # Stop sharing the old content, then as make.
+    remake(Seen);
+    # Stop sharing; forget: delete the swarm file too.
+    drop {
+        name: str;
+        forget: bool;
+    }
+}
+
+# The acts for data/ as it is: its files, the NAMEs of its swarm files, and what the peer shares.
+@spec("peer/watch")
+export fn plan(files: list[Seen], swarm_files: list[str], open: list[Open], now: int) -> list[Act] {
+    let file = new map[str, Seen];
+    for f in files {
+        set file[f.name] = f;
+    }
+    let has_swarm_file = new map[str, bool];
+    for n in swarm_files {
+        set has_swarm_file[n] = true;
+    }
+    let is_open = new map[str, bool];
+    let acts = new list[Act];
+    for o in open {
+        set is_open[o.name] = true;
+        if not has(has_swarm_file, o.name) {
+            push(acts, Act.drop { name: o.name, forget: false });
+        } else if o.whole and not has(file, o.name) {
+            push(acts, Act.drop { name: o.name, forget: true });
+        } else if o.whole and file[o.name].at != o.stamp and settled(file[o.name], now) {
+            push(acts, Act.remake(file[o.name]));
+        }
+    }
+    for n in swarm_files {
+        if not has(is_open, n) {
+            push(acts, Act.open(n));
+        }
+    }
+    for f in files {
+        let new_file = manifest.valid_name(f.name) and not has(has_swarm_file, f.name);
+        if new_file and not has(is_open, f.name) and settled(f, now) {
+            push(acts, Act.make(f));
+        }
+    }
+    return acts;
+}
+
+fn settled(f: Seen, now: int) -> bool {
+    return now - f.at >= settle_ms;
+}
+
+@spec("peer/watch")
+test "new files are made and shared once settled; changed ones made again; gone ones dropped" {
+    let old = new Seen { name: "old.iso", size: 10, at: 1000 };
+    let fresh = new Seen { name: "fresh.iso", size: 10, at: 9000 };
+    let settled_new = new Seen { name: "new.iso", size: 10, at: 4000 };
+    let changed = new Seen { name: "changed.iso", size: 11, at: 3000 };
+    let busy = new Seen { name: "busy.iso", size: 12, at: 8000 };
+    let hidden = new Seen { name: ".hidden", size: 1, at: 0 };
+    let files = [old, fresh, settled_new, changed, busy, hidden];
+    let swarm_files = [
+        "old.iso",
+        "changed.iso",
+        "busy.iso",
+        "gone.iso",
+        "wanted.iso",
+        "loading.iso"
+    ];
+    let open = [
+        new Open { name: "old.iso", whole: true, stamp: 1000 },
+        new Open { name: "changed.iso", whole: true, stamp: 2000 },
+        new Open { name: "busy.iso", whole: true, stamp: 2000 },
+        new Open { name: "gone.iso", whole: true, stamp: 2000 },
+        new Open { name: "loading.iso", whole: false, stamp: 0 },
+        new Open { name: "removed.iso", whole: true, stamp: 2000 }
+    ];
+    expect_eq(plan(files, swarm_files, open, 10000), [
+        Act.remake(changed),
+        Act.drop { name: "gone.iso", forget: true },
+        Act.drop { name: "removed.iso", forget: false },
+        Act.open("wanted.iso"),
+        Act.make(settled_new)
+    ]);
+    expect_eq(plan(files, swarm_files, open, 14000), [
+        Act.remake(changed),
+        Act.remake(busy),
+        Act.drop { name: "gone.iso", forget: true },
+        Act.drop { name: "removed.iso", forget: false },
+        Act.open("wanted.iso"),
+        Act.make(fresh),
+        Act.make(settled_new)
+    ]);
+    expect_eq(
+        plan([old], ["old.iso"], [new Open { name: "old.iso", whole: true, stamp: 1000 }], 99999),
+        []
+    );
+}

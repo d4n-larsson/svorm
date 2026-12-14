@@ -62,6 +62,8 @@ delete `data/.svorm-peer/` and the peer makes another at its next start.
 
 - Anyone who has a swarm file or a share's link can join it: encryption keeps the bytes from those
   in between, not from members.
+- The catalog is open: anyone who uses the tracker sees the names and sizes of the files peers offer,
+  and can get them. Keep a file out of it by sharing it with `svorm peer NAME...` or in a share.
 - Anyone announcing from the same IP address as a peer can replace its pin at the tracker, which stops
   others from reaching that peer until it announces again (at most one interval).
 - Peers need a tracker: there is no DHT or peer exchange.

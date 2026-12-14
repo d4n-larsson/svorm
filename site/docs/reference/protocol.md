@@ -32,7 +32,7 @@ shares `swarm` and lacks `left` bytes.
 announcing, 50 at random when there are more:
 
 ```json
-{"interval_ms": 30000, "peers": [{"ip": "192.168.1.20", "port": 40221, "pin": "8c7fd16c…f17d", "left": 0}]}
+{"interval_ms": 30000, "peers": [{"ip": "192.168.1.20", "port": 40221, "pin": "8c7fd16c…f17d", "left": 0}], "listed": true}
 ```
 
 | Status | When |
@@ -48,6 +48,17 @@ Errors are `application/problem+json`:
 ```json
 {"type": "about:blank", "title": "Unprocessable Content", "status": 422, "detail": "swarm is not 64 lowercase hex digits"}
 ```
+
+### The catalog
+
+| Request | Answer |
+|---|---|
+| `PUT /files/ID` with a swarm file | 200 when it checks out as a peer checks a swarm file and is for swarm ID; 400 otherwise; 503 when the tracker holds 100000 files or 256 MiB of them |
+| `GET /files` | 200 `{"files": [{"id", "name", "size", "peers"}...]}`, by name: the files at least one peer announces; the others leave the catalog |
+| `GET /files/ID` | 200 the swarm file, 404 when the catalog has none |
+
+An announce's answer also has `"listed"`: whether the catalog has the swarm's file. A peer that has
+the whole file offers it when it is not listed. The files of shares are never offered.
 
 ### `GET /swarms/ID`
 

@@ -1,3 +1,4 @@
+import fetch;
 import folder;
 import manifest;
 import peer;
@@ -13,8 +14,8 @@ const tracker_var = "SWARM_TRACKER";
 const port_var = "SWARM_PORT";
 
 # The release, MAJOR.MINOR.PATCH; the release workflow publishes only a tag `v` + this.
-const version = "0.1.0";
-const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm share NAME | svorm follow LINK NAME | svorm version";
+const version = "0.2.0";
+const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm files | svorm get NAME | svorm share NAME | svorm follow LINK NAME | svorm version";
 
 @spec("cli")
 fn main() -> result[void]
@@ -37,10 +38,27 @@ fn main() -> result[void]
     if a[0] == "share" {
         return run_share(a[1]);
     }
+    if a[0] == "files" {
+        print(fetch.table(try fetch.catalog(try tracker_setting())));
+        return ok();
+    }
+    if a[0] == "get" {
+        let name = try fetch.get(try tracker_setting(), a[1]);
+        print("data/" + name + ".swarm: `svorm peer` downloads data/" + name);
+        return ok();
+    }
     if a[0] == "follow" {
         return run_follow(a[1], a[2]);
     }
     return run_peer(slice(a, 1, len(a)));
+}
+
+# The tracker of SWARM_TRACKER, checked.
+fn tracker_setting() -> result[str] uses env(tracker_var) {
+    return map_err(
+        manifest.check_tracker(value_or(env(tracker_var), manifest.tracker_url)),
+        fn(e) => tracker_var + ": " + e
+    );
 }
 
 # Makes data/NAME/ a share owned here and prints its link.
@@ -79,9 +97,13 @@ fn run_tracker() -> result[void] uses clock, random, env(announce_var), serve("0
 }
 
 fn run_peer(given: list[str]) -> result[void]
-    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(timeout_var, port_var), serve, entropy {
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(timeout_var, port_var, tracker_var), serve, entropy {
     let timeout_ms = try setting(timeout_var, env(timeout_var), 10000);
     let port = try port_setting(env(port_var));
+    let url = try tracker_setting();
+    if len(given) == 0 {
+        try fs.make_dir("data/");
+    }
     let listing = try map_err(fs.list_dir("data/"), fn(e) => "cannot read data/: " + e);
     let shares = filter(
         map(filter(listing, fn(e) => e.info == fs.Info.directory), fn(e) => e.name),
@@ -98,7 +120,9 @@ fn run_peer(given: list[str]) -> result[void]
         ms: ms,
         shares: picked.shares,
         timeout_ms: timeout_ms,
-        port: port
+        port: port,
+        watch: len(given) == 0,
+        tracker: url
     });
 }
 
@@ -121,9 +145,6 @@ fn pick(given: list[str], in_data: list[str], shares: list[str]) -> result[Picke
     let is_file: fn(str) -> bool = fn(n) => any(files, fn(x) => x == n);
     let is_share: fn(str) -> bool = fn(n) => any(shares, fn(x) => x == n);
     if len(given) == 0 {
-        if len(files) + len(shares) == 0 {
-            return err("nothing to share in data/: no swarm file and no share");
-        }
         return ok(new Picked { swarms: files, shares: shares });
     }
     let seen = new map[str, bool];
@@ -174,8 +195,11 @@ fn usage_ok(a: list[str]) -> bool {
         case "peer" {
             return true;
         }
-        case "share" {
+        case "share", "get" {
             return len(a) == 2;
+        }
+        case "files" {
+            return len(a) == 1;
         }
         case "version" {
             return len(a) == 1;
@@ -301,10 +325,12 @@ test "commands, settings and piece sizes" {
     expect_eq(pick(["a.bin", "a.bin"], in_data, []), err("a.bin is named twice"));
     expect(pick(["../x"], in_data, []) != ok(both));
     expect_eq(pick(["c"], in_data, []), err("data/c.swarm or the share data/c/: neither is there"));
-    expect_eq(pick([], ["a.bin"], []), err(
-        "nothing to share in data/: no swarm file and no share"
-    ));
+    expect_eq(pick([], ["a.bin"], []), ok(new Picked { swarms: [], shares: [] }));
     expect(usage_ok(["share", "photos"]));
+    expect(usage_ok(["files"]));
+    expect(not usage_ok(["files", "x"]));
+    expect(usage_ok(["get", "a.bin"]));
+    expect(not usage_ok(["get"]));
     expect(usage_ok(["version"]));
     expect_eq(version_text(), "svorm " + version);
     let parts = split(version, ".");

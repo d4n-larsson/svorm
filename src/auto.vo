@@ -1,0 +1,86 @@
+# The file work of a peer that watches data/: what is there, and making and opening swarm files.
+import manifest;
+import share;
+import std.bytes;
+import std.fs;
+import store;
+import swarm;
+import watch;
+
+export record Looked {
+    files: list[watch.Seen];
+    swarm_files: list[str];
+}
+
+# The files and the NAMEs of the swarm files in data/.
+export fn look(now: int) -> result[Looked] uses file.read {
+    let out = new Looked { files: [], swarm_files: [] };
+    for e in try fs.list_dir("data/") {
+        let name = slice(e.name, 0, max(0, len(e.name) - 6));
+        match e.info {
+            case file(n) {
+                if slice(e.name, len(name), len(e.name)) == ".swarm" {
+                    if manifest.valid_name(name) {
+                        push(out.swarm_files, name);
+                    }
+                } else if manifest.valid_name(e.name) and n > 0 {
+                    let at = value_or(fs.modified(store.file_path(e.name)), now);
+                    push(out.files, new watch.Seen { name: e.name, size: n, at: at });
+                }
+            }
+            case missing, directory, other {
+            }
+        }
+    }
+    return ok(out);
+}
+
+# Hashes a file, writes its swarm file (naming tracker) and returns the swarm that shares it.
+@spec("peer")
+export fn make(
+    f: watch.Seen,
+    tracker: str,
+    port: int,
+    timeout_ms: int,
+    now: int
+) -> result[swarm.Swarm] uses swarm.Disk {
+    let path = store.file_path(f.name);
+    let ps = share.piece_size_for(f.size);
+    let m = manifest.from_hashes(f.name, f.size, ps, try swarm.hash_file(path, f.size, ps));
+    set m.tracker = tracker;
+    try fs.write_atomic(path + ".swarm", bytes.from_text(manifest.encode(m)));
+    return ok(swarm.open_whole(m, path, f.at, port, timeout_ms, now));
+}
+
+# The swarm of data/NAME.swarm.
+export fn open(name: str, port: int, timeout_ms: int, now: int) -> result[swarm.Swarm]
+    uses swarm.Disk {
+    let m = try manifest.parse(name, try read_file(store.file_path(name) + ".swarm"));
+    return swarm.open(m, store.file_path(name), store.parts_dir(name), port, timeout_ms, now);
+}
+
+# Deletes data/NAME.swarm, when it is still there.
+export fn forget(name: str) uses swarm.Disk {
+    match fs.delete(store.file_path(name) + ".swarm") {
+        case ok(), err(_) {
+        }
+    }
+}
+
+# The peer's keys of the swarms it shares on their own, by NAME, in order.
+export fn by_name(swarms: map[int, swarm.Swarm]) -> map[str, int] {
+    let out = new map[str, int];
+    let ks = keys(swarms);
+    sort(ks);
+    for k in ks {
+        if swarms[k].folder < 0 {
+            set out[swarms[k].name] = k;
+        }
+    }
+    return out;
+}
+
+# What watch.plan needs to know of a swarm shared on its own.
+export fn open_of(s: swarm.Swarm) -> watch.Open {
+    return new watch.Open { name: s.name, whole: s.assembled, stamp: s.stamp };
+}

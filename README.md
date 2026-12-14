@@ -35,16 +35,28 @@ instead. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Usage
 
-Every command works in the current directory's `data/`.
+Every command works in the current directory's `data/`. The usual way: leave a peer running, and
+
+- **to share a file, put it in `data/`.** The peer hashes it, writes `data/NAME.swarm` and offers it to
+  the tracker's catalog;
+- **to get one, `svorm get NAME`.** It writes `data/NAME.swarm` from the catalog, and the running
+  peer downloads `data/NAME`.
 
 ```sh
-vo run src/main.vo -- make NAME [PIECE_SIZE]   # data/NAME -> data/NAME.swarm, prints the swarm id
 vo run src/main.vo -- tracker                  # HTTP tracker on port 18480, every interface
-vo run src/main.vo -- peer [NAME...]           # share each data/NAME using data/NAME.swarm, or the
-                                               # share data/NAME/; everything in data/ when no NAME
+vo run src/main.vo -- peer                     # share everything in data/ and keep watching it
+vo run src/main.vo -- files                    # the files the tracker's catalog offers
+vo run src/main.vo -- get NAME                 # data/NAME.swarm from the catalog, for the peer
+vo run src/main.vo -- make NAME [PIECE_SIZE]   # a swarm file by hand: data/NAME -> data/NAME.swarm
+vo run src/main.vo -- peer NAME...             # share only these: data/NAME.swarm or shares
 vo run src/main.vo -- share NAME               # make data/NAME/ a share owned here; prints its link
 vo run src/main.vo -- follow LINK NAME         # make data/NAME/ follow the share of LINK
 ```
+
+A peer given no NAME looks through `data/` every 5 seconds. A new file is shared once it has not
+changed for 5 seconds; a shared file that changes is shared as its new content; one that is deleted
+stops being shared and its swarm file goes. A peer that has a whole file offers its swarm file to the
+tracker's catalog, which `svorm files` lists for anyone using that tracker.
 
 `share` and `follow` only set the folder up; `peer` runs it. A share's link is
 `svorm:KEY@TRACKER`: the owner's public key and the tracker (`SWARM_TRACKER`).
@@ -66,7 +78,7 @@ the environment:
 | `SWARM_ANNOUNCE_MS` | tracker: how often peers announce | `30000` |
 | `SWARM_REQUEST_TIMEOUT_MS` | peer: how long a request may wait | `10000` |
 | `SWARM_PORT` | peer: the port to listen on, for port forwarding | a free port |
-| `SWARM_TRACKER` | make: the tracker URL written in the swarm file (`http(s)://HOST[:PORT][/PATH]`) | `http://127.0.0.1:18480` |
+| `SWARM_TRACKER` | the tracker URL (`http(s)://HOST[:PORT][/PATH]`) that make, a watching peer and share write in swarm files, and that files and get ask | `http://127.0.0.1:18480` |
 
 ### On a network
 
@@ -141,7 +153,10 @@ voke build site   # the documentation site in build/site (site/), with its tools
 | `src/shares.vo` | what the peer loop does for its shares |
 | `src/link.vo` | a connection and reading whole frames |
 | `src/identity.vo` | the peer's certificate: made once, its pin announced |
+| `src/watch.vo`, `src/auto.vo` | what a peer does about `data/`, and making and opening swarm files |
+| `src/fetch.vo` | `svorm files` and `svorm get` |
 | `src/tracker.vo` | the tracker's HTTP routes |
+| `src/catalog.vo` | the tracker's catalog of swarm files |
 | `src/announce.vo`, `src/shelf.vo` | an announce, read and checked; the shares' signed indexes |
 | `site/` | the documentation site (MkDocs), published by `.github/workflows/pages.yml` |
 

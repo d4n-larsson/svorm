@@ -21,10 +21,13 @@ serves the pieces it has.
 ///// html | div.vo-hero__code
 
 ```console
-$ svorm make debian.iso
-47fff4c1a1537ba9201af744e6344de69c972f4ec9ca913c4c28e613aacca3c1
-$ svorm tracker &
-$ svorm peer
+$ svorm peer &              # shares data/ and keeps watching it
+$ cp debian.iso data/       # and now it is shared
+
+$ svorm files               # on another machine
+NAME              SIZE  PEERS  ID
+debian.iso     7.0 MiB      1  47fff4c1a153…
+$ svorm get debian.iso      # its running peer downloads it
 ```
 
 /////
@@ -84,6 +87,8 @@ downloading.
 
 ## What it does
 
+- **Put a file in `data/` to share it.** A running peer hashes it, shares it and offers it to the
+  tracker's catalog; `svorm files` and `svorm get` find and fetch it elsewhere.
 - **Rarest first.** A peer asks for the pieces fewest of its peers have, so every piece stays in the
   swarm, and finishes the pieces it started before it starts others.
 - **16 KiB blocks.** Pieces travel in blocks, so a slow connection that keeps sending is never

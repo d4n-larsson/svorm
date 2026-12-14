@@ -4,6 +4,17 @@ announce.vo:is_hex_id pure
 announce.vo:read pure
 announce.vo:text_member pure
 announce.vo:unfit pure
+auto.vo:by_name pure
+auto.vo:forget uses file.read("data/"), file.write("data/"), file.delete("data/")
+auto.vo:look uses file.read
+auto.vo:make uses file.read("data/"), file.write("data/"), file.delete("data/")
+auto.vo:open uses file.read("data/"), file.write("data/"), file.delete("data/")
+auto.vo:open_of pure
+catalog.vo:forget pure
+catalog.vo:get pure
+catalog.vo:new_catalog pure
+catalog.vo:offered pure
+catalog.vo:put pure
 choke.vo:contains pure
 choke.vo:getter pure
 choke.vo:insert pure
@@ -43,6 +54,11 @@ detail.vo:plural pure
 detail.vo:render pure
 detail.vo:row pure
 detail.vo:tracker_spans pure
+fetch.vo:catalog uses net, serve
+fetch.vo:choose pure
+fetch.vo:get uses file.read("data/"), file.write("data/"), net, serve
+fetch.vo:table pure
+fetch.vo:test "the tracker's files, and choosing one by name or id" pure
 folder.vo:create_follower uses file.read("data/"), file.write("data/"), file.delete("data/")
 folder.vo:create_owner uses file.read("data/"), file.write("data/"), file.delete("data/"), entropy
 folder.vo:dir pure
@@ -82,6 +98,7 @@ identity.vo:fingerprint_of uses file.read
 identity.vo:load uses file.read("data/"), file.write("data/"), entropy
 identity.vo:test "an identity is made once and kept, its key readable by its user only" uses file.read("data/"), file.write("data/"), file.delete("data/"), entropy
 item.vo:file_item pure
+item.vo:lines_of pure
 item.vo:share_item pure
 item.vo:sum_of pure
 item.vo:tracker_cell pure
@@ -98,11 +115,12 @@ main.vo:piece_size_arg pure
 main.vo:port_setting pure
 main.vo:run_follow uses console, file.read("data/"), file.write("data/"), file.delete("data/")
 main.vo:run_make uses console, file.read, file.write, env("SWARM_TRACKER")
-main.vo:run_peer uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS"), serve, entropy
+main.vo:run_peer uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
 main.vo:run_share uses console, file.read("data/"), file.write("data/"), file.delete("data/"), env("SWARM_TRACKER"), entropy
 main.vo:run_tracker uses clock, random, env("SWARM_ANNOUNCE_MS"), serve("0.0.0.0:18480")
 main.vo:setting pure
 main.vo:test "commands, settings and piece sizes" pure
+main.vo:tracker_setting uses env("SWARM_TRACKER")
 main.vo:usage_ok pure
 main.vo:version_text pure
 manifest.vo:build pure
@@ -147,6 +165,7 @@ paint.vo:plain pure
 paint.vo:test "spans are cut at the width, wide characters whole" pure
 peer.vo:accept_one uses net, clock, serve
 peer.vo:act uses net, serve
+peer.vo:add_new pure
 peer.vo:add_swarm pure
 peer.vo:all_swarms pure
 peer.vo:close_link pure
@@ -155,7 +174,6 @@ peer.vo:drop_swarm uses file.read("data/"), file.write("data/"), file.delete("da
 peer.vo:finish uses file.read("data/"), file.write("data/"), file.delete("data/")
 peer.vo:identify uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
 peer.vo:items pure
-peer.vo:next_dial pure
 peer.vo:perform uses file.read("data/"), file.write("data/"), file.delete("data/"), net, serve
 peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
 peer.vo:reconcile uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
@@ -166,6 +184,7 @@ peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"),
 peer.vo:swarm_of pure
 peer.vo:test "a connection to us belongs to the swarm its HELLO names" pure
 peer.vo:test "one listed peer is dialed each step, when it is unknown and there is room" pure
+peer.vo:watch_data uses file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, serve
 rarest.vo:holders pure
 rarest.vo:pick pure
 rarest.vo:prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" pure
@@ -244,6 +263,9 @@ swarm.vo:block_frame uses file.read
 swarm.vo:hash_file uses file.read
 swarm.vo:leave uses net, serve
 swarm.vo:load uses file.read("data/"), file.write("data/"), file.delete("data/")
+swarm.vo:manifest_of pure
+swarm.vo:next_dial pure
+swarm.vo:offer uses net, serve
 swarm.vo:offer_from uses file.read
 swarm.vo:open uses file.read("data/"), file.write("data/"), file.delete("data/")
 swarm.vo:open_sample pure
@@ -252,6 +274,8 @@ swarm.vo:parse_listing pure
 swarm.vo:post_announce uses net, serve
 swarm.vo:read_piece uses file.read
 swarm.vo:save uses file.read("data/"), file.write("data/"), file.delete("data/")
+swarm.vo:should_offer pure
+swarm.vo:test "a peer offers a swarm file only for a whole file of its own that the tracker does not list" pure
 tracker.vo:admit pure
 tracker.vo:answer pure
 tracker.vo:app pure
@@ -259,24 +283,32 @@ tracker.vo:body_of pure
 tracker.vo:call uses clock, random
 tracker.vo:client_ip pure
 tracker.vo:entry pure
+tracker.vo:files uses clock
 tracker.vo:forget pure
 tracker.vo:ip_of pure
 tracker.vo:js pure
 tracker.vo:listing pure
 tracker.vo:live pure
 tracker.vo:new_tracker pure
+tracker.vo:offered pure
 tracker.vo:on_announce uses clock, random
 tracker.vo:others pure
 tracker.vo:peers_of pure
+tracker.vo:put_file pure
 tracker.vo:put_share pure
+tracker.vo:sort_by_name pure
 tracker.vo:swarm uses clock
 tracker.vo:test "peers are told apart by IP and port, at most 50 are listed, and the tracker has limits" pure
+tracker.vo:test "the catalog keeps offered swarm files, lists those a peer has, and forgets the rest" uses clock, random
 tracker.vo:test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock, random
 tracker.vo:test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock, random
 units.vo:duration pure
 units.vo:human pure
 units.vo:percent pure
 units.vo:test "sizes and times read as people write them" pure
+watch.vo:plan pure
+watch.vo:settled pure
+watch.vo:test "new files are made and shared once settled; changed ones made again; gone ones dropped" pure
 wire.vo:block_frame pure
 wire.vo:decode pure
 wire.vo:encode pure

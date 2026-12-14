@@ -3,73 +3,73 @@
 This page shares a file between two peers on one machine, in three terminals. Every svorm command
 works in the `data/` directory of the directory it runs in, so each peer gets a directory of its own.
 
-## Make the swarm file
-
-Put the file in a seeder's `data/` and make its swarm file:
-
-```console
-$ mkdir -p seed/data get/data
-$ cp ~/Downloads/debian.iso seed/data/
-$ cd seed
-$ svorm make debian.iso
-47fff4c1a1537ba9201af744e6344de69c972f4ec9ca913c4c28e613aacca3c1
-```
-
-`make` writes `data/debian.iso.swarm` and prints the swarm id. The swarm file names the file, its size,
-the SHA-256 hash of every piece and the tracker; the id is the hash of the piece hashes, so it names
-exactly this content.
-
-```json title="data/debian.iso.swarm"
-{
-  "name": "debian.iso",
-  "size": 7340032,
-  "piece_size": 262144,
-  "pieces": ["8a39d2ab…", "…"],
-  "tracker": "http://127.0.0.1:18480",
-  "id": "47fff4c1a1537ba9201af744e6344de69c972f4ec9ca913c4c28e613aacca3c1"
-}
-```
-
-Pieces are 256 KiB unless you ask for another power of two from 16 KiB to 1 MiB:
-`svorm make debian.iso 1048576`.
-
-## Start the tracker
-
-In a second terminal:
+## Start a tracker and two peers
 
 ```console
 $ svorm tracker
 ```
 
-The tracker listens on port 18480. It knows nothing about files: it only tells the peers of a swarm
-about each other.
+The tracker listens on port 18480. It brings peers together and keeps a catalog of the files they
+offer; it never sees file data.
 
-## Seed and get
-
-Back in the first terminal, start the seeder:
+In a second and a third terminal:
 
 ```console
-$ svorm peer debian.iso
+$ mkdir -p alice bob
+$ cd alice && svorm peer
 ```
-
-Give the swarm file, and only the swarm file, to the getter, and start it in a third terminal:
 
 ```console
-$ cp seed/data/debian.iso.swarm get/data/
-$ cd get
-$ svorm peer
+$ cd bob && svorm peer
 ```
 
-The getter announces to the tracker, connects to the seeder and downloads. Its pieces wait in
-`data/.debian.iso.parts/`; once every piece is in and checked, `data/debian.iso` appears, and the getter
-goes on serving it. Ctrl-C stops a peer, which tells the tracker it leaves.
+A peer started without a NAME shares everything in its `data/`, which it makes when there is none, and
+keeps watching it.
+
+## Share a file: put it in data/
+
+```console
+$ cp ~/Downloads/debian.iso alice/data/
+```
+
+That is all. Within about 10 seconds Alice's peer has hashed the file, written
+`data/debian.iso.swarm`, and offered it to the tracker's catalog:
+
+```console
+$ cd bob && svorm files
+NAME              SIZE  PEERS  ID
+debian.iso     7.0 MiB      1  47fff4c1a1537ba9201af744e6344de69c972f4ec9ca913c4c28e613aacca3c1
+```
+
+A file is hashed only once it has not changed for 5 seconds, so one still being copied in is not
+shared half. Change it later and it is shared as its new content; delete it and it stops being shared.
+
+## Get it
+
+```console
+$ cd bob && svorm get debian.iso
+data/debian.iso.swarm: `svorm peer` downloads data/debian.iso
+```
+
+`get` writes the file's swarm file, its name, size and the SHA-256 of every piece, from the catalog.
+Bob's running peer notices it within 5 seconds and downloads the pieces from Alice. They wait in
+`data/.debian.iso.parts/`; once every piece is in and checked, `data/debian.iso` appears, and Bob's peer
+goes on serving it to anyone else who gets it.
 
 !!! tip "Stopping and starting again"
     A peer killed in the middle, even with `kill -9`, keeps every piece it had: a piece is on disk
     before the peer tells anyone it has it. Started again, it checks what it has against the hashes
     and asks only for the rest.
 
-## Many files
+## Swarm files by hand
 
-`svorm peer` with no NAME shares every `data/*.swarm`, all on one port, and `svorm peer a.iso b.tar`
-shares just those. Next: [across machines](../guide/network.md).
+The catalog is open to anyone who uses the tracker. To hand a file only to someone you choose, make its
+swarm file yourself and send them that, and have them put it in their `data/`:
+
+```console
+$ svorm make debian.iso
+47fff4c1a1537ba9201af744e6344de69c972f4ec9ca913c4c28e613aacca3c1
+```
+
+A running peer of theirs downloads it as it would after `get`. To keep a whole folder in step on other
+machines instead, see [Shared folders](../guide/shares.md). Next: [across machines](../guide/network.md).

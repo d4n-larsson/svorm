@@ -1,0 +1,78 @@
+# The tracker's catalog: the swarm files peers offer for the files they have whole, so that a client can
+# find a file by name and get its swarm file without anyone handing it over.
+import manifest;
+import std.http;
+import std.json;
+import std.web;
+
+export const max_files = 100000;
+export const max_bytes = 268435456;
+
+# A swarm file in the catalog: its name and size for the list, and its text.
+export record Listed {
+    name: str;
+    size: int;
+    source: str;
+}
+
+export record Catalog {
+    files: map[str, Listed];
+    held: int;
+}
+
+export fn new_catalog() -> Catalog {
+    return new Catalog { files: new map[str, Listed], held: 0 };
+}
+
+# A swarm file offered for swarm id, checked as a peer checks one.
+@spec("files/checked", "tracker/catalog")
+export fn offered(id: str, body: str) -> result[manifest.Manifest] {
+    let doc = try map_err(json.parse_json(body), fn(e) => "not JSON");
+    let m: manifest.Manifest = try map_err(json.from_json(doc), fn(e) => "not a swarm file: " + e);
+    if not manifest.valid_name(m.name) {
+        return err("not a valid name: " + m.name);
+    }
+    if m.id != id {
+        return err("the swarm file is for another swarm");
+    }
+    return manifest.parse(m.name, body);
+}
+
+# PUT /files/ID: keeps a swarm file that checks out.
+@spec("tracker/catalog")
+export fn put(c: Catalog, id: str, body: str) -> http.Response {
+    match offered(id, body) {
+        case ok(m) {
+            if has(c.files, id) {
+                return web.text_reply(200, "application/json", "{}");
+            }
+            let source = manifest.encode(m);
+            if len(c.files) >= max_files or c.held + len(source) > max_bytes {
+                return web.problem_reply(503, "the tracker holds too many files");
+            }
+            set c.files[id] = new Listed { name: m.name, size: m.size, source: source };
+            set c.held = c.held + len(source);
+            return web.text_reply(200, "application/json", "{}");
+        }
+        case err(why) {
+            return web.problem_reply(400, why);
+        }
+    }
+}
+
+# GET /files/ID: the swarm file, 404 when the catalog has none.
+@spec("tracker/catalog")
+export fn get(c: Catalog, id: str) -> http.Response {
+    if not has(c.files, id) {
+        return web.problem_reply(404, "no such file");
+    }
+    return web.text_reply(200, "application/json", c.files[id].source);
+}
+
+# Takes a file no peer has any more out of the catalog.
+export fn forget(c: Catalog, id: str) {
+    if has(c.files, id) {
+        set c.held = c.held - len(c.files[id].source);
+        remove(c.files, id);
+    }
+}

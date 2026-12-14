@@ -1,5 +1,6 @@
 # A line of the screen of several files and shares: what one file, or a share with all its files, adds up to.
 import detail;
+import folder;
 import meter;
 import paint;
 import store;
@@ -74,4 +75,24 @@ fn tracker_cell(m: meter.Meter) -> paint.Span {
         style: detail.value_style,
         text: format("{} {}", m.swarm_peers, detail.plural(m.swarm_peers, "peer"))
     };
+}
+
+# The lines of the screen of several: each share with its files, then each file shared on its own.
+export fn lines_of(folders: list[folder.Folder], swarms: map[int, swarm.Swarm]) -> list[Item] {
+    let out = new list[Item];
+    for f in folders {
+        let mine = map(
+            filter(keys(f.swarms), fn(id) => has(swarms, f.swarms[id])),
+            fn(id) => swarms[f.swarms[id]]
+        );
+        push(out, share_item(f.name, mine, folder.note_of(f), f.problem != ""));
+    }
+    let keys_in_order = keys(swarms);
+    sort(keys_in_order);
+    for k in keys_in_order {
+        if swarms[k].folder < 0 {
+            push(out, file_item(swarms[k]));
+        }
+    }
+    return out;
 }

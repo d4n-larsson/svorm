@@ -1,4 +1,6 @@
 import announce;
+import catalog;
+import manifest;
 import share;
 import shelf;
 import std.bytes;
@@ -28,6 +30,7 @@ export record Tracker {
     total: int;
     per_ip: map[str, int];
     shelf: shelf.Shelf;
+    catalog: catalog.Catalog;
 }
 
 export record PeerInfo {
@@ -40,6 +43,19 @@ export record PeerInfo {
 record AnnounceReply {
     interval_ms: int;
     peers: list[PeerInfo];
+    # Whether the catalog has the swarm's file.
+    listed: bool;
+}
+
+export record FileInfo {
+    id: str;
+    name: str;
+    size: int;
+    peers: int;
+}
+
+record FilesReply {
+    files: list[FileInfo];
 }
 
 record SwarmReply {
@@ -52,7 +68,8 @@ export fn new_tracker(interval_ms: int) -> Tracker {
         swarms: new map[str, map[str, Seen]],
         total: 0,
         per_ip: new map[str, int],
-        shelf: shelf.new_shelf()
+        shelf: shelf.new_shelf(),
+        catalog: catalog.new_catalog()
     };
 }
 
@@ -60,6 +77,13 @@ export fn app() -> web.App[Tracker, uses clock, random] {
     return web.web_app([
         web.on_request("POST", "/announce", on_announce),
         web.on_request("GET", "/swarms/{id}", swarm),
+        web.on_request("GET", "/files", files),
+        web.on_request(
+            "GET",
+            "/files/{id}",
+            fn(t, req, vars) => ok(catalog.get(t.catalog, vars["id"]))
+        ),
+        web.on_upload("PUT", "/files/{id}", 16777216, put_file),
         web.on_request("GET", "/health/live", live),
         web.on_upload("PUT", "/shares/{key}", share.max_index_bytes, put_share),
         web.on_request(
@@ -179,7 +203,8 @@ fn answer(t: Tracker, ip: str, body: str, now: int, seed: int) -> http.Response 
                 forget(t, peers, key);
                 return web.json_reply(200, new AnnounceReply {
                     interval_ms: t.interval_ms,
-                    peers: []
+                    peers: [],
+                    listed: has(t.catalog.files, a.swarm)
                 });
             }
             if not has(peers, key) {
@@ -193,7 +218,8 @@ fn answer(t: Tracker, ip: str, body: str, now: int, seed: int) -> http.Response 
             set peers[key] = new Seen { ip: ip, port: a.port, pin: a.pin, left: a.left, at: now };
             let reply = new AnnounceReply {
                 interval_ms: t.interval_ms,
-                peers: listing(peers, key, seed)
+                peers: listing(peers, key, seed),
+                listed: has(t.catalog.files, a.swarm)
             };
             return web.json_reply(200, reply);
         }
@@ -206,6 +232,43 @@ fn answer(t: Tracker, ip: str, body: str, now: int, seed: int) -> http.Response 
 fn on_announce(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response]
     uses clock, random {
     return ok(answer(t, client_ip(req), req.body, now_ms(), random_int(0, 2147483647)));
+}
+
+fn put_file(t: Tracker, req: http.BytesRequest, vars: map[str, str]) -> result[http.Response] {
+    return ok(catalog.put(t.catalog, vars["id"], value_or(bytes.to_text(req.body), "")));
+}
+
+# GET /files: the files of the catalog that a peer still has, by name; the others leave the catalog.
+@spec("tracker")
+fn files(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response] uses clock {
+    return ok(web.json_reply(200, new FilesReply { files: offered(t, now_ms()) }));
+}
+
+fn offered(t: Tracker, now: int) -> list[FileInfo] {
+    let out = new list[FileInfo];
+    for id in keys(t.catalog.files) {
+        let peers = len(peers_of(t, id, now));
+        if peers == 0 {
+            catalog.forget(t.catalog, id);
+        } else {
+            let f = t.catalog.files[id];
+            push(out, new FileInfo { id: id, name: f.name, size: f.size, peers: peers });
+        }
+    }
+    sort_by_name(out);
+    return out;
+}
+
+fn sort_by_name(xs: list[FileInfo]) {
+    for i in 1..len(xs) {
+        var k = i;
+        while k > 0 and (xs[k - 1].name > xs[k].name or (xs[k - 1].name == xs[k].name and xs[k - 1].id > xs[k].id)) {
+            let x = xs[k];
+            set xs[k] = xs[k - 1];
+            set xs[k - 1] = x;
+            set k = k - 1;
+        }
+    }
 }
 
 @spec("tracker/swarms")
@@ -298,7 +361,7 @@ test "the tracker lists the other peers of a swarm by port and forgets the silen
     let t = new_tracker(500);
     let first = call(t, "POST", "/announce", entry(18482, 100));
     expect_eq(first.status, 200);
-    expect_eq(body_of(first), js("{\"interval_ms\": 500, \"peers\": []}"));
+    expect_eq(body_of(first), js("{\"interval_ms\": 500, \"peers\": [], \"listed\": false}"));
     let _ = call(t, "POST", "/announce", format(
         "{{\"swarm\": \"{}\", \"port\": 9, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 5}}",
         other
@@ -306,7 +369,7 @@ test "the tracker lists the other peers of a swarm by port and forgets the silen
     let _ = call(t, "POST", "/announce", entry(18481, 0));
     let third = call(t, "POST", "/announce", entry(18483, 7));
     expect_eq(body_of(third), js(
-        "{\"interval_ms\": 500, \"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 18481, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 0}, {\"ip\": \"127.0.0.1\", \"port\": 18482, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 100}]}"
+        "{\"interval_ms\": 500, \"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 18481, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 0}, {\"ip\": \"127.0.0.1\", \"port\": 18482, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 100}], \"listed\": false}"
     ));
     let all_peers = "{\"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 18481, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 0}, {\"ip\": \"127.0.0.1\", \"port\": 18482, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 100}, {\"ip\": \"127.0.0.1\", \"port\": 18483, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 7}]}";
     expect_eq(body_of(call(t, "GET", "/swarms/" + sid, "")), js(all_peers));
@@ -315,7 +378,7 @@ test "the tracker lists the other peers of a swarm by port and forgets the silen
         sid
     ));
     expect_eq(gone.status, 200);
-    expect_eq(body_of(gone), js("{\"interval_ms\": 500, \"peers\": []}"));
+    expect_eq(body_of(gone), js("{\"interval_ms\": 500, \"peers\": [], \"listed\": false}"));
     time.sleep(1000);
     let _ = call(t, "POST", "/announce", entry(18481, 0));
     let two = "{\"peers\": [{\"ip\": \"127.0.0.1\", \"port\": 18481, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 0}, {\"ip\": \"127.0.0.1\", \"port\": 18482, \"pin\": \"abababababababababababababababababababababababababababababababab\", \"left\": 100}]}";
@@ -403,4 +466,45 @@ test "peers are told apart by IP and port, at most 50 are listed, and the tracke
     set fresh.total = max_peers - 1;
     expect_eq(answer(fresh, "10.2.2.2", entry(1, 0), 0, 1).status, 200);
     expect_eq(answer(fresh, "10.2.2.2", entry(2, 0), 0, 1).status, 503);
+}
+
+@spec("tracker", "tracker/catalog")
+test "the catalog keeps offered swarm files, lists those a peer has, and forgets the rest"
+    uses clock, random {
+    let t = new_tracker(500);
+    let m = manifest.build("debian.iso", bytes.from_text("some bytes"), 16384);
+    let second = manifest.build("notes.txt", bytes.from_text("other bytes"), 16384);
+    let body = format(
+        "{{\"swarm\": \"{}\", \"port\": 6881, \"pin\": \"{}\", \"left\": 0}}",
+        m.id,
+        pin
+    );
+    expect_eq(body_of(call(t, "POST", "/announce", body)), js(
+        "{\"interval_ms\": 500, \"peers\": [], \"listed\": false}"
+    ));
+    expect_eq(call(t, "PUT", "/files/" + m.id, manifest.encode(m)).status, 200);
+    expect_eq(call(t, "PUT", "/files/" + m.id, manifest.encode(m)).status, 200);
+    expect_eq(t.catalog.held, len(manifest.encode(m)));
+    expect_eq(call(t, "PUT", "/files/" + second.id, manifest.encode(m)).status, 400);
+    expect_eq(call(t, "PUT", "/files/" + m.id, "{").status, 400);
+    let renamed = clone(m);
+    set renamed.name = "../x";
+    expect_eq(call(t, "PUT", "/files/" + m.id, manifest.encode(renamed)).status, 400);
+    expect_eq(body_of(call(t, "POST", "/announce", body)), js(
+        "{\"interval_ms\": 500, \"peers\": [], \"listed\": true}"
+    ));
+    expect_eq(call(t, "PUT", "/files/" + second.id, manifest.encode(second)).status, 200);
+    let listed = body_of(call(t, "GET", "/files", ""));
+    expect_eq(listed, js(format(
+        "{{\"files\": [{{\"id\": \"{}\", \"name\": \"debian.iso\", \"size\": 10, \"peers\": 1}}]}}",
+        m.id
+    )));
+    expect(not has(t.catalog.files, second.id));
+    let got = call(t, "GET", "/files/" + m.id, "");
+    expect_eq(got.status, 200);
+    expect_eq(manifest.parse("debian.iso", value_or(bytes.to_text(got.body), "")), ok(m));
+    expect_eq(call(t, "GET", "/files/" + second.id, "").status, 404);
+    expect_eq(offered(t, now_ms() + 2000), []);
+    expect_eq(len(t.catalog.files), 0);
+    expect_eq(t.catalog.held, 0);
 }

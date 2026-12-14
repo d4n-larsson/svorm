@@ -8,6 +8,7 @@ import std.crypto;
 import std.fs;
 import std.http;
 import std.json;
+import std.option;
 import store;
 import wire;
 
@@ -50,6 +51,7 @@ export record Entry {
 record Listing {
     interval_ms: int;
     peers: list[Entry];
+    listed: bool;
 }
 
 # The swarm of a checked swarm file whose file is at `file`, with the pieces already on disk.
@@ -62,18 +64,23 @@ export fn open(
     now: int
 ) -> result[Swarm] uses Disk {
     let c = state.new_core(m, port, timeout_ms);
+    let whole = try load(c, file, parts);
+    var stamp = 0;
+    if whole {
+        set stamp = value_or(fs.modified(file), 0);
+    }
     return ok(new Swarm {
         c: c,
         name: m.name,
         file: file,
         parts: parts,
-        stamp: 0,
+        stamp: stamp,
         folder: -1,
         tracker: m.tracker,
         next_announce: 0,
         interval_ms: 1000,
         answered: false,
-        assembled: try load(c, file, parts),
+        assembled: whole,
         meter: meter.new_meter(now),
         to_dial: []
     });
@@ -254,6 +261,12 @@ export fn announce(s: Swarm, pin: str, now: int) uses Net {
             set s.next_announce = now + found.interval_ms;
             meter.announced(s.meter, "", len(found.peers), s.next_announce);
             set s.to_dial = found.peers;
+            if should_offer(s, found.listed) {
+                match offer(s) {
+                    case ok(), err(_) {
+                    }
+                }
+            }
         }
         case err(e) {
             set s.answered = false;
@@ -261,6 +274,30 @@ export fn announce(s: Swarm, pin: str, now: int) uses Net {
             meter.announced(s.meter, "tracker: " + e, -1, s.next_announce);
         }
     }
+}
+
+# Whether to offer the swarm file to the tracker's catalog: the file is whole here, it is not a share's,
+# and the tracker does not list it yet.
+@spec("tracker/catalog")
+export fn should_offer(s: Swarm, listed: bool) -> bool {
+    return s.assembled and s.folder < 0 and not listed;
+}
+
+# The swarm file of the swarm.
+export fn manifest_of(s: Swarm) -> manifest.Manifest {
+    let m = manifest.from_hashes(s.name, s.c.size, s.c.piece_size, s.c.hashes);
+    set m.tracker = s.tracker;
+    return m;
+}
+
+fn offer(s: Swarm) -> result[void] uses Net {
+    let headers = [new http.Header { name: "Content-Type", value: "application/json" }];
+    let url = s.tracker + "/files/" + bytes.to_hex(s.c.id);
+    let r = try http.send("PUT", url, headers, manifest.encode(manifest_of(s)), 10000);
+    if r.status != 200 {
+        return err(format("tracker: {}", r.status));
+    }
+    return ok();
 }
 
 # Tells a tracker that answered the last announce that we leave.
@@ -283,4 +320,35 @@ fn post_announce(s: Swarm, pin: str, stopped: bool) -> result[Listing] uses Net 
         2000
     );
     return parse_listing(r.body);
+}
+
+# The next peer of the swarm's list to dial, taken off the list; none when it is known or there is no room.
+@spec("peer/addresses")
+export fn next_dial(s: Swarm, wires: int, max_wires: int) -> option.Option[Entry] {
+    if len(s.to_dial) == 0 {
+        return option.Option.none;
+    }
+    let e = s.to_dial[0];
+    set s.to_dial = slice(s.to_dial, 1, len(s.to_dial));
+    if len(s.c.links) >= core.max_links or wires >= max_wires or core.known(s.c, e.ip, e.port) {
+        return option.Option.none;
+    }
+    return option.Option.some(e);
+}
+
+@spec("tracker/catalog")
+test "a peer offers a swarm file only for a whole file of its own that the tracker does not list" {
+    let s = open_sample("a.bin", state.new_core(
+        manifest.build("a.bin", bytes.from_text("abc"), 16384),
+        5000,
+        1500
+    ));
+    expect(not should_offer(s, false));
+    set s.assembled = true;
+    expect(should_offer(s, false));
+    expect(not should_offer(s, true));
+    set s.folder = 0;
+    expect(not should_offer(s, false));
+    set s.folder = -1;
+    expect_eq(manifest_of(s), manifest.build("a.bin", bytes.from_text("abc"), 16384));
 }

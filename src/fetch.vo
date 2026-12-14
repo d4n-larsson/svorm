@@ -1,0 +1,111 @@
+# `svorm files` and `svorm get NAME`: the tracker's catalog, and a swarm file from it.
+import manifest;
+import std.bytes;
+import std.fs;
+import std.http;
+import std.json;
+import std.text;
+import store;
+import swarm;
+import tracker;
+import units;
+
+record FilesReply {
+    files: list[tracker.FileInfo];
+}
+
+# The tracker's files.
+export fn catalog(url: str) -> result[list[tracker.FileInfo]] uses swarm.Net {
+    let r = try http.send("GET", url + "/files", [], "", 10000);
+    if r.status != 200 {
+        return err(format("tracker: {}", r.status));
+    }
+    let reply: FilesReply = try json.from_json(try json.parse_json(r.body));
+    return ok(reply.files);
+}
+
+# The files as `svorm files` prints them: name, size, peers and id, in columns.
+@spec("cli/get")
+export fn table(files: list[tracker.FileInfo]) -> str {
+    if len(files) == 0 {
+        return "no files";
+    }
+    var width = 4;
+    for f in files {
+        set width = max(width, text.display_width(f.name));
+    }
+    let lines = [
+        text.align_left("NAME", width) + text.align_right("SIZE", 12) + text.align_right("PEERS", 7) + "  ID"
+    ];
+    for f in files {
+        push(
+            lines,
+            text.align_left(f.name, width) + text.align_right(units.human(f.size), 12) + text.align_right(str(f.peers), 7) + "  " + f.id
+        );
+    }
+    return join(lines, "\n");
+}
+
+# The file wanted, by name or id: an error when there is none, or several of that name.
+@spec("cli/get")
+export fn choose(files: list[tracker.FileInfo], wanted: str) -> result[tracker.FileInfo] {
+    let by_id = filter(files, fn(f) => f.id == wanted);
+    if len(by_id) == 1 {
+        return ok(by_id[0]);
+    }
+    let named = filter(files, fn(f) => f.name == wanted);
+    if len(named) == 0 {
+        return err("the tracker has no file " + wanted);
+    }
+    if len(named) > 1 {
+        return err(
+            wanted + " is several files: svorm get ID with one of " + join(map(named, fn(f) => f.id), ", ")
+        );
+    }
+    return ok(named[0]);
+}
+
+# Writes data/NAME.swarm for the file wanted, from the tracker; its NAME.
+@spec("cli")
+export fn get(url: str, wanted: str) -> result[str]
+    uses file.read("data/"), file.write("data/"), swarm.Net {
+    let f = try choose(try catalog(url), wanted);
+    let path = store.file_path(f.name);
+    if try fs.info(path) != fs.Info.missing or try fs.info(path + ".swarm") != fs.Info.missing {
+        return err(path + " or " + path + ".swarm is there already");
+    }
+    let r = try http.send("GET", url + "/files/" + f.id, [], "", 10000);
+    if r.status != 200 {
+        return err(format("tracker: {}", r.status));
+    }
+    let m = try manifest.parse(f.name, r.body);
+    if m.id != f.id {
+        return err("the tracker's swarm file is for another file");
+    }
+    try fs.make_dir("data/");
+    try fs.write_atomic(path + ".swarm", bytes.from_text(manifest.encode(m)));
+    return ok(f.name);
+}
+
+@spec("cli/get")
+test "the tracker's files, and choosing one by name or id" {
+    let a = new tracker.FileInfo {
+        id: text.repeat("a", 64),
+        name: "debian.iso",
+        size: 7340032,
+        peers: 3
+    };
+    let b = new tracker.FileInfo { id: text.repeat("b", 64), name: "notes.txt", size: 5, peers: 1 };
+    let c = new tracker.FileInfo { id: text.repeat("c", 64), name: "notes.txt", size: 9, peers: 2 };
+    expect_eq(table([]), "no files");
+    expect_eq(
+        table([a, b]),
+        "NAME              SIZE  PEERS  ID\ndebian.iso     7.0 MiB      3  " + a.id + "\nnotes.txt          5 B      1  " + b.id
+    );
+    expect_eq(choose([a, b, c], "debian.iso"), ok(a));
+    expect_eq(choose([a, b, c], c.id), ok(c));
+    expect_eq(choose([a, b, c], "x.bin"), err("the tracker has no file x.bin"));
+    expect_eq(choose([a, b, c], "notes.txt"), err(
+        "notes.txt is several files: svorm get ID with one of " + b.id + ", " + c.id
+    ));
+}

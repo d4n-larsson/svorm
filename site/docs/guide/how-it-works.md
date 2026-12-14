@@ -17,6 +17,13 @@ A peer announces when it starts, then every 30 seconds, and once more when it st
 up to 50 other peers of the swarm. A peer that has not announced for three intervals is forgotten. The
 tracker never sees file data; it only brings peers together.
 
+## The catalog
+
+A peer that has a whole file offers its swarm file to the tracker. `svorm files` lists the files that at
+least one peer still announces, and `svorm get NAME` fetches a swarm file from there, checked as any
+swarm file is. A peer given no NAME also watches its `data/`, so putting a file there is all it takes to
+share it; see [A first swarm](../start/first-swarm.md).
+
 ## Peers
 
 Peers talk over TLS. A peer dials another only when that peer's certificate has the pin the tracker

@@ -1,5 +1,6 @@
 # The peer process: one listening port for every swarm it shares, its connections, and the loop that
 # runs the protocol, the announces and the screen.
+import auto;
 import choke;
 import core;
 import folder;
@@ -20,6 +21,7 @@ import std.tcp;
 import std.text;
 import store;
 import swarm;
+import watch;
 import wire;
 
 # What a peer process needs: the checked swarm files, the shares, the request timeout and the port.
@@ -29,6 +31,9 @@ export record Settings {
     timeout_ms: int;
     # The port to listen on, 0 for a free one.
     port: int;
+    # Whether to watch data/ for files to share (when given no NAME), and the tracker for their swarm files.
+    watch: bool;
+    tracker: str;
 }
 
 # The longest a step waits for something to read or accept, so that timeouts, requests after a BUSY
@@ -37,6 +42,9 @@ const wait_ms = 100;
 
 # A dial includes the TLS handshake: a few round trips.
 const dial_ms = 1500;
+
+# How often a peer given no NAME looks through data/.
+const watch_ms = 5000;
 
 # accept returns at once after tcp.wait: the TLS handshake runs in the connection's first reads, and a
 # client that stays silent only times out there.
@@ -57,6 +65,9 @@ record Peer {
     next_id: int;
     timeout_ms: int;
     display: screen.Display;
+    watch: bool;
+    tracker: str;
+    next_watch: int;
 }
 
 # Runs the peer until SIGTERM or Ctrl-C, then tells the trackers it leaves.
@@ -81,7 +92,10 @@ export fn run(st: Settings) -> result[void]
         wires: new map[int, link.Wire],
         next_id: 1,
         timeout_ms: st.timeout_ms,
-        display: screen.new_display(now_ms())
+        display: screen.new_display(now_ms()),
+        watch: st.watch,
+        tracker: st.tracker,
+        next_watch: 0
     };
     for m in st.ms {
         let file = store.file_path(m.name);
@@ -114,6 +128,10 @@ fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm
 # Lets the protocol of each swarm ask for blocks, announces and dials when it is time, then sleeps until
 # a connection has something to read or another is waiting (at most wait_ms) and handles those.
 fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
+    if p.watch and now_ms() >= p.next_watch {
+        set p.next_watch = now_ms() + watch_ms;
+        watch_data(p);
+    }
     for i, f in p.folders {
         if now_ms() >= f.next_look {
             shares.look(f);
@@ -130,7 +148,7 @@ fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
         if now_ms() >= s.next_announce {
             swarm.announce(s, p.pin, now_ms());
         }
-        match next_dial(s, len(p.wires)) {
+        match swarm.next_dial(s, len(p.wires), max_wires) {
             case some(e) {
                 dial(p, k, e);
             }
@@ -157,36 +175,50 @@ fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
     return ok();
 }
 
-# The next peer of the swarm's list to dial, taken off the list; none when it is known or there is no room.
-@spec("peer/addresses")
-fn next_dial(s: swarm.Swarm, wires: int) -> option.Option[swarm.Entry] {
-    if len(s.to_dial) == 0 {
-        return option.Option.none;
-    }
-    let e = s.to_dial[0];
-    set s.to_dial = slice(s.to_dial, 1, len(s.to_dial));
-    if len(s.c.links) >= core.max_links or wires >= max_wires or core.known(s.c, e.ip, e.port) {
-        return option.Option.none;
-    }
-    return option.Option.some(e);
-}
-
 # The lines of the screen: each share, then each file shared on its own.
 fn items(p: Peer) -> list[item.Item] {
-    let out = new list[item.Item];
-    for f in p.folders {
-        let mine = map(
-            filter(keys(f.swarms), fn(id) => has(p.swarms, f.swarms[id])),
-            fn(id) => p.swarms[f.swarms[id]]
-        );
-        push(out, item.share_item(f.name, mine, folder.note_of(f), f.problem != ""));
-    }
-    for s in all_swarms(p) {
-        if s.folder < 0 {
-            push(out, item.file_item(s));
+    return item.lines_of(p.folders, p.swarms);
+}
+
+# Shares what data/ holds, as watch.plan says; a file that cannot be read or hashed is tried again later.
+@spec("peer")
+fn watch_data(p: Peer) uses clock, swarm.Disk, swarm.Net {
+    let looked = value_or(auto.look(now_ms()), new auto.Looked { files: [], swarm_files: [] });
+    let by_name = auto.by_name(p.swarms);
+    let open = map(keys(by_name), fn(n) => auto.open_of(p.swarms[by_name[n]]));
+    for planned in watch.plan(looked.files, looked.swarm_files, open, now_ms()) {
+        match planned {
+            case make(f) {
+                add_new(p, auto.make(f, p.tracker, p.listener.port, p.timeout_ms, now_ms()));
+            }
+            case open(name) {
+                add_new(p, auto.open(name, p.listener.port, p.timeout_ms, now_ms()));
+            }
+            case remake(f) {
+                drop_swarm(p, by_name[f.name]);
+                add_new(p, auto.make(f, p.tracker, p.listener.port, p.timeout_ms, now_ms()));
+            }
+            case drop(d) {
+                drop_swarm(p, by_name[d.name]);
+                if d.forget {
+                    auto.forget(d.name);
+                }
+            }
         }
     }
-    return out;
+}
+
+# Shares a swarm that opened, unless the peer shares its content already.
+fn add_new(p: Peer, opened: result[swarm.Swarm]) {
+    match opened {
+        case ok(s) {
+            if not any(all_swarms(p), fn(x) => x.c.id == s.c.id) {
+                let _ = add_swarm(p, s);
+            }
+        }
+        case err(_) {
+        }
+    }
 }
 
 fn all_swarms(p: Peer) -> list[swarm.Swarm] {
@@ -209,7 +241,7 @@ fn drop_swarm(p: Peer, k: int) uses swarm.Disk, swarm.Net {
     }
     let s = p.swarms[k];
     swarm.leave(s, p.pin);
-    if s.folder >= 0 and s.parts != "" {
+    if s.parts != "" {
         match fs.delete_tree(s.parts) {
             case ok(), err(_) {
             }
@@ -440,18 +472,18 @@ test "one listed peer is dialed each step, when it is unknown and there is room"
     let e1 = new swarm.Entry { ip: "10.0.0.1", port: 7001, pin: "", left: 0 };
     let e2 = new swarm.Entry { ip: "10.0.0.2", port: 7002, pin: "", left: 0 };
     set s.to_dial = [e1, e2];
-    expect_eq(next_dial(s, 0), option.Option.some(e1));
+    expect_eq(swarm.next_dial(s, 0, max_wires), option.Option.some(e1));
     expect_eq(s.to_dial, [e2]);
     let nothing: option.Option[swarm.Entry] = option.Option.none;
-    expect_eq(next_dial(s, max_wires), nothing);
+    expect_eq(swarm.next_dial(s, max_wires, max_wires), nothing);
     expect_eq(s.to_dial, []);
-    expect_eq(next_dial(s, 0), nothing);
+    expect_eq(swarm.next_dial(s, 0, max_wires), nothing);
     set s.to_dial = [e1];
     set s.c.banned["10.0.0.1:7001"] = true;
-    expect_eq(next_dial(s, 0), nothing);
+    expect_eq(swarm.next_dial(s, 0, max_wires), nothing);
     set s.to_dial = [e2];
     for id in 0..core.max_links {
         let _ = core.open_link(s.c, id, "10.0.1.1", 0);
     }
-    expect_eq(next_dial(s, 0), nothing);
+    expect_eq(swarm.next_dial(s, 0, max_wires), nothing);
 }

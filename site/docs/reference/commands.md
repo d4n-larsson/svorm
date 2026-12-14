@@ -9,7 +9,10 @@ disk.
 |---|---|
 | `svorm make NAME [PIECE_SIZE]` | hashes `data/NAME`, writes `data/NAME.swarm` and prints the swarm id |
 | `svorm tracker` | runs the tracker on port 18480 of every network interface |
-| `svorm peer [NAME...]` | shares each `data/NAME` using `data/NAME.swarm`, or the share `data/NAME/`; every swarm file and share in `data/` when no NAME is given |
+| `svorm peer` | shares every file, swarm file and share in `data/`, and keeps watching it |
+| `svorm peer NAME...` | shares only these: each `data/NAME` using `data/NAME.swarm`, or the share `data/NAME/` |
+| `svorm files` | prints the files the tracker's catalog offers: name, size, peers, id |
+| `svorm get NAME` | writes `data/NAME.swarm` from the catalog (NAME or an id), for a running peer to download |
 | `svorm share NAME` | makes `data/NAME/` a share owned here and prints its link |
 | `svorm follow LINK NAME` | makes `data/NAME/` follow the share of LINK |
 | `svorm version` | prints `svorm VERSION` |
@@ -20,6 +23,10 @@ disk.
 - `tracker` and `peer` run until Ctrl-C or SIGTERM. A peer then tells its trackers it leaves and stops
   within a few seconds.
 - On a terminal `peer` draws a live screen; to a file or a pipe it prints nothing.
+- `peer` with no NAME looks through `data/` every 5 seconds: a new file is hashed and shared once it has
+  not changed for 5 seconds (its piece size grows with it, up to 2048 pieces), a changed one is shared as
+  its new content, a deleted one stops being shared and its swarm file goes, and a new swarm file is
+  downloaded. It offers the swarm file of each file it has whole to the tracker's catalog.
 - `share` and `follow` only set a folder up and exit; `peer` runs the share. A LINK is
   `svorm:KEY@TRACKER`. See [Shared folders](../guide/shares.md).
 
@@ -27,7 +34,7 @@ disk.
 
 | Variable | Used by | Meaning | Default |
 |---|---|---|---|
-| `SWARM_TRACKER` | `make`, `share` | the tracker URL written in the swarm file: `http(s)://HOST[:PORT][/PATH]` | `http://127.0.0.1:18480` |
+| `SWARM_TRACKER` | `make`, `peer`, `share`, `files`, `get` | the tracker URL written in swarm files, and asked by `files` and `get`: `http(s)://HOST[:PORT][/PATH]` | `http://127.0.0.1:18480` |
 | `SWARM_PORT` | `peer` | the port to listen on, 1 to 65535, for port forwarding | a free port |
 | `SWARM_REQUEST_TIMEOUT_MS` | `peer` | how long a request may wait with no block coming before the connection closes | `10000` |
 | `SWARM_ANNOUNCE_MS` | `tracker` | how often peers announce; a peer silent for 3 intervals is forgotten | `30000` |
@@ -47,8 +54,10 @@ $ svorm make nope.iso
 error: cannot read data/nope.iso: no such file
 $ svorm make debian.iso 1000
 error: bad piece size: 1000 (a power of two from 16384 to 1048576)
-$ svorm peer
-error: nothing to share in data/: no swarm file and no share
+$ svorm get nothing.bin
+error: the tracker has no file nothing.bin
+$ svorm get debian.iso
+error: data/debian.iso or data/debian.iso.swarm is there already
 $ svorm peer x x
 error: x is named twice
 $ svorm peer
@@ -60,7 +69,7 @@ error: SWARM_PORT: must be a port from 1 to 65535
 $ svorm follow svorm:abc photos
 error: a link is svorm:KEY@TRACKER, KEY 64 lowercase hex digits
 $ svorm frob
-usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm share NAME | svorm follow LINK NAME | svorm version
+usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm files | svorm get NAME | svorm share NAME | svorm follow LINK NAME | svorm version
 ```
 
 A swarm file that does not check out is refused at start, with the reason: not JSON, made for another
