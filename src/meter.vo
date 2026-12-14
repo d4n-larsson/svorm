@@ -2,9 +2,6 @@ const rate_ms = 1000;
 
 # What the screen shows that the protocol does not keep: bytes moved, speeds, the tracker's last answer.
 export record Meter {
-    on: bool;
-    started: int;
-    drawn_at: int;
     down: int;
     up: int;
     down_by: map[int, int];
@@ -21,9 +18,6 @@ export record Meter {
 
 export fn new_meter(now: int) -> Meter {
     return new Meter {
-        on: false,
-        started: now,
-        drawn_at: 0,
         down: 0,
         up: 0,
         down_by: new map[int, int],

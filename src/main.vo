@@ -1,5 +1,6 @@
 import manifest;
 import peer;
+import std.bytes;
 import std.crypto;
 import std.fs;
 import std.web;
@@ -9,7 +10,7 @@ const announce_var = "SWARM_ANNOUNCE_MS";
 const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
 const tracker_var = "SWARM_TRACKER";
 const port_var = "SWARM_PORT";
-const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer NAME";
+const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...]";
 
 @spec("cli")
 fn main() -> result[void]
@@ -20,26 +21,81 @@ fn main() -> result[void]
         exit(2);
     }
     if a[0] == "make" {
-        let url = try map_err(
-            manifest.check_tracker(value_or(env(tracker_var), manifest.tracker_url)),
-            fn(e) => tracker_var + ": " + e
-        );
-        return make(a[1], piece_size_arg(a), url);
+        return run_make(a);
     }
     if a[0] == "tracker" {
-        let interval = try setting(announce_var, env(announce_var), 30000);
-        let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(interval));
-        return web.serve_app("0.0.0.0:18480", 1, setup, tracker.app());
+        return run_tracker();
     }
+    return run_peer(slice(a, 1, len(a)));
+}
+
+fn run_make(a: list[str]) -> result[void] uses console, file.read, file.write, env(tracker_var) {
+    let url = try map_err(
+        manifest.check_tracker(value_or(env(tracker_var), manifest.tracker_url)),
+        fn(e) => tracker_var + ": " + e
+    );
+    return make(a[1], piece_size_arg(a), url);
+}
+
+fn run_tracker() -> result[void] uses clock, random, env(announce_var), serve("0.0.0.0:18480") {
+    let interval = try setting(announce_var, env(announce_var), 30000);
+    let setup: fn() -> result[tracker.Tracker] = fn() => ok(tracker.new_tracker(interval));
+    return web.serve_app("0.0.0.0:18480", 1, setup, tracker.app());
+}
+
+fn run_peer(given: list[str]) -> result[void]
+    uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env(timeout_var, port_var), serve {
     let timeout_ms = try setting(timeout_var, env(timeout_var), 10000);
     let port = try port_setting(env(port_var));
-    let name = try checked_name(a[1]);
-    let text = try map_err(
-        read_file("data/" + name + ".swarm"),
-        fn(e) => "cannot read data/" + name + ".swarm: " + e
-    );
-    let m = try manifest.parse(name, text);
-    return peer.run(new peer.Settings { m: m, timeout_ms: timeout_ms, port: port });
+    let listing = try map_err(fs.list_dir("data/"), fn(e) => "cannot read data/: " + e);
+    let names = try swarm_names(given, map(listing, fn(e) => e.name));
+    let ms = new list[manifest.Manifest];
+    for name in names {
+        let source = try read_file("data/" + name + ".swarm");
+        push(ms, try map_err(manifest.parse(name, source), fn(e) => name + ": " + e));
+    }
+    try distinct(ms);
+    return peer.run(new peer.Settings { ms: ms, timeout_ms: timeout_ms, port: port });
+}
+
+# The files a peer shares: the NAMEs given, or every data/NAME.swarm when none is.
+@spec("peer")
+fn swarm_names(given: list[str], in_data: list[str]) -> result[list[str]] {
+    if len(given) > 0 {
+        let seen = new map[str, bool];
+        for name in given {
+            if has(seen, name) {
+                return err(name + " is named twice");
+            }
+            set seen[name] = true;
+            let _ = try checked_name(name);
+        }
+        return ok(given);
+    }
+    let found = new list[str];
+    for f in in_data {
+        let name = slice(f, 0, max(0, len(f) - 6));
+        if slice(f, len(name), len(f)) == ".swarm" and manifest.valid_name(name) {
+            push(found, name);
+        }
+    }
+    if len(found) == 0 {
+        return err("no swarm files in data/");
+    }
+    return ok(found);
+}
+
+# Two swarm files of the same swarm would share one id on the wire.
+@spec("peer")
+fn distinct(ms: list[manifest.Manifest]) -> result[void] {
+    let by_id = new map[str, str];
+    for m in ms {
+        if has(by_id, m.id) {
+            return err(by_id[m.id] + " and " + m.name + " are the same swarm");
+        }
+        set by_id[m.id] = m.name;
+    }
+    return ok();
 }
 
 # Whether the arguments are a command with the right number of arguments.
@@ -56,7 +112,7 @@ fn usage_ok(a: list[str]) -> bool {
             return len(a) == 1;
         }
         case "peer" {
-            return len(a) == 2;
+            return true;
         }
         else {
             return false;
@@ -165,14 +221,27 @@ fn file_size(path: str) -> result[int] uses file.read {
     }
 }
 
-@spec("cli", "cli/settings", "cli/usage", "files/piece-size")
+@spec("cli", "cli/settings", "cli/usage", "files/piece-size", "peer")
 test "commands, settings and piece sizes" {
     expect(usage_ok(["make", "a.bin"]));
     expect(usage_ok(["make", "a.bin", "16384"]));
     expect(not usage_ok(["make"]));
-    expect(not usage_ok(["peer"]));
     expect(usage_ok(["peer", "a.bin"]));
-    expect(not usage_ok(["peer", "a.bin", "x"]));
+    expect(usage_ok(["peer", "a.bin", "b.bin"]));
+    expect(usage_ok(["peer"]));
+    expect_eq(swarm_names(["a.bin", "b.bin"], []), ok(["a.bin", "b.bin"]));
+    expect_eq(swarm_names(["a.bin", "a.bin"], []), err("a.bin is named twice"));
+    expect(swarm_names(["../x"], []) != ok(["../x"]));
+    expect_eq(swarm_names([], ["a.bin", "a.bin.swarm", ".x.swarm", "b.swarm", "swarm"]), ok([
+        "a.bin",
+        "b"
+    ]));
+    expect_eq(swarm_names([], ["a.bin"]), err("no swarm files in data/"));
+    let one = manifest.build("a.bin", bytes.from_text("abc"), 16384);
+    let same = manifest.build("b.bin", bytes.from_text("abc"), 16384);
+    let other = manifest.build("c.bin", bytes.from_text("xyz"), 16384);
+    expect_eq(distinct([one, other]), ok());
+    expect_eq(distinct([one, other, same]), err("a.bin and b.bin are the same swarm"));
     expect(not usage_ok(["tracker", "x"]));
     expect(not usage_ok(["frobnicate"]));
     expect(not usage_ok([]));

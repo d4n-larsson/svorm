@@ -1,8 +1,8 @@
 # What svorm must do, one requirement per line. New behaviour starts here.
 # `vo spec status src/main.vo` runs the tests that name each requirement and says where it stands.
-cli The commands are `make NAME [PIECE_SIZE]`, `tracker` and `peer NAME`. They touch only data/ in the directory they run in, the three settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
+cli The commands are `make NAME [PIECE_SIZE]`, `tracker` and `peer [NAME...]`. They touch only data/ in the directory they run in, the three settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
     uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve
-cli/usage Any other command, a missing NAME or extra arguments print a usage text containing `usage:` to stderr, exit status 2.
+cli/usage Any other command, a `make` without NAME or extra arguments to `make` or `tracker` print a usage text containing `usage:` to stderr, exit status 2.
     pure
 cli/settings SWARM_ANNOUNCE_MS (the tracker's announce interval, default 30000) and SWARM_REQUEST_TIMEOUT_MS (how long a peer's request may wait, default 10000) are milliseconds; one that is not a positive integer is `error: NAME: must be a positive integer`, exit status 1, before anything else happens. SWARM_TRACKER is the tracker `make` writes in a swarm file, default `http://127.0.0.1:18480`; one that is not a tracker URL (files/checked) is `error: SWARM_TRACKER: ` and why, exit status 1. SWARM_PORT is the port a peer listens on, so that it can be forwarded to it; unset, a free port; one that is not 1 to 65535 is `error: SWARM_PORT: must be a port from 1 to 65535`, exit status 1.
     pure
@@ -26,8 +26,8 @@ wire/frames A frame decodes back to the kind and payload it was encoded from, an
     pure
 wire/bitfield In a BITFIELD, bit 0x80 >> (i % 8) of byte i / 8 is set when the sender has piece i; it has ceil(n / 8) bytes and the spare bits are 0.
     pure
-peer A peer shares data/NAME with the other peers of its swarm, downloads what it lacks, and serves what it has.
-peer/opening Both sides send HELLO, then BITFIELD, as soon as a connection opens. The first frame received must be a HELLO with this swarm's id, the second a BITFIELD; a HELLO or BITFIELD after those, or an index past the last piece, closes the connection.
+peer A peer shares data/NAME for each NAME it is given, or for every data/NAME.swarm when it is given none, with the other peers of each swarm: it downloads what it lacks and serves what it has. All its swarms share one port and at most 250 connections, 30 for each swarm. A NAME given twice, two swarm files of the same swarm, or no swarm file at all is an error before anything else happens.
+peer/opening The side that dials sends HELLO, then BITFIELD, as soon as the connection opens. The side that accepts waits for the dialer's HELLO, which names the swarm by its id, and answers with its own HELLO and BITFIELD; a first frame that is not a HELLO of a swarm the peer shares, or no HELLO within SWARM_REQUEST_TIMEOUT_MS, closes the connection. The first frame received must be a HELLO with the swarm's id, the second a BITFIELD; a HELLO or BITFIELD after those, or an index past the last piece, closes the connection.
     pure
 peer/requests A peer asks for blocks, up to 16 waiting on each connection, never more, and asks for each block on one connection at a time. It asks for the blocks nobody was asked for of the pieces it started before it starts another piece, and starts on pieces a peer announces with HAVE. After a BUSY it does not ask that peer for that piece again for 1 second.
     pure
@@ -45,7 +45,7 @@ peer/endgame Once every piece the peer lacks is started, it also asks each conne
     pure
 peer/storage A checked piece is written to disk before it is announced with HAVE to every connection, so that a peer killed and started again still has every piece it announced. Until the file is whole its pieces wait in data/.NAME.parts/; data/NAME is only ever the complete file.
 peer/left A peer announces to the tracker how many bytes it still lacks, the short last piece counted as it is.
-screen On a terminal a peer draws a live screen, at most every 250 ms and never wider or taller than the terminal: the file, its progress and a map of its pieces, the speeds and bytes moved, the tracker's last answer, and each connection with how much of the file it has.
+screen On a terminal a peer draws a live screen, at most every 250 ms and never wider or taller than the terminal. For one file: the file, its progress and a map of its pieces, the speeds and bytes moved, the tracker's last answer, and each connection with how much of the file it has. For several: the total speeds and bytes moved, then a line for each file with its size, progress, speeds, connections and the tracker's last answer.
 
 # Not proven by vo tests; try them with two terminals, as README.md shows:
 #   a peer stops within 5 seconds on SIGTERM or Ctrl-C and tells the tracker it leaves;

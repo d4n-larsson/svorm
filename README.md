@@ -16,12 +16,15 @@ Every command works in the current directory's `data/`.
 ```sh
 vo run src/main.vo -- make NAME [PIECE_SIZE]   # data/NAME -> data/NAME.swarm, prints the swarm id
 vo run src/main.vo -- tracker                  # HTTP tracker on port 18480, every interface
-vo run src/main.vo -- peer NAME                # share data/NAME using data/NAME.swarm
+vo run src/main.vo -- peer [NAME...]           # share each data/NAME using data/NAME.swarm, or
+                                               # every data/*.swarm when no NAME is given
 ```
 
-When standard output is a terminal, `peer` shows a live screen: the file and its progress, a map of
-the pieces (█ ours, ▓ partly ours or requested, ░ missing), download and upload speeds, the
-tracker's last answer, and each connection with how much of the file it has and what moved over it.
+One `peer` process shares any number of files on one port. When standard output is a terminal it
+shows a live screen. For several files, that's a line each with its progress, speeds and peers. For
+one file, it's the file and its progress, a map of the pieces (█ ours, ▓ partly ours or requested,
+░ missing), download and upload speeds, the tracker's last answer, and each connection with how
+much of the file it has and what moved over it.
 Ctrl-C stops the peer and gives the terminal back. With output going to a file or a pipe it prints
 nothing, as before.
 
@@ -78,8 +81,10 @@ voke build        # build/svorm, rebuilt only when a source changes
 | `src/rarest.vo` | rarest-first piece choice |
 | `src/core.vo` | the peer protocol's rules, pure: frames in, actions out |
 | `src/requests.vo` | which blocks to ask each peer for, timeouts and the endgame |
-| `src/peer.vo` | the peer's TCP loop, disk and tracker announces |
-| `src/screen.vo` | the peer's live screen (drawn only on a terminal) |
+| `src/peer.vo` | the peer's port, connections and loop over its swarms |
+| `src/swarm.vo` | one shared file: its pieces on disk and its tracker announces |
+| `src/screen.vo` | the peer's live screen (drawn only on a terminal), a line per file |
+| `src/detail.vo` | the screen of one file, and the colors and rows the screens share |
 | `src/meter.vo` | bytes moved, speeds and the tracker's last answer, for the screen |
 | `src/state.vo` | the protocol's state: links, requests, pieces being put together, actions |
 | `src/paint.vo`, `src/units.vo` | colored text cut to a width; sizes, times and percentages |

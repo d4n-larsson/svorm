@@ -1,6 +1,7 @@
-# The peer's live screen, drawn only when standard output is a terminal: the file, its progress and
-# pieces, speeds, the tracker, and each connection. Display only: Ctrl-C stops the peer.
+# The peer's live screen, drawn only when standard output is a terminal: one file's details (detail.vo),
+# or a line for each of several files. Display only: Ctrl-C stops the peer.
 import core;
+import detail;
 import manifest;
 import meter;
 import paint;
@@ -9,27 +10,27 @@ import std.bytes;
 import std.terminal;
 import std.text;
 import store;
+import swarm;
 import units;
 
 const draw_ms = 250;
 
-# The Nord palette, as in veamo.
-const title_style = "48;2;59;66;82;38;2;236;239;244;1";
-const label_style = "38;2;97;110;136";
-const value_style = "38;2;236;239;244";
-const head_style = "38;2;97;110;136;1";
-const have_style = "38;2;163;190;140";
-const some_style = "38;2;235;203;139";
-const none_style = "38;2;76;86;106";
-const down_style = "38;2;136;192;208";
-const up_style = "38;2;180;142;173";
-const error_style = "38;2;191;97;106";
+# Whether the screen is drawn, when it was last, and when the peer started.
+export record Display {
+    on: bool;
+    drawn_at: int;
+    started: int;
+}
+
+export fn new_display(now: int) -> Display {
+    return new Display { on: false, drawn_at: 0, started: now };
+}
 
 # Takes over the terminal when standard output is one.
-export fn start(m: meter.Meter) uses console {
+export fn start(d: Display) uses console {
     match terminal.size() {
         case ok(_) {
-            set m.on = true;
+            set d.on = true;
             write(paint.esc + "?1049h" + paint.esc + "?25l");
         }
         case err(_) {
@@ -38,272 +39,154 @@ export fn start(m: meter.Meter) uses console {
 }
 
 # Gives the terminal back.
-export fn stop(m: meter.Meter) uses console {
-    if m.on {
+export fn stop(d: Display) uses console {
+    if d.on {
         write(paint.esc + "?25h" + paint.esc + "?1049l");
-        set m.on = false;
+        set d.on = false;
     }
 }
 
 # Draws the screen, at most every 250 ms.
 @spec("screen")
-export fn draw(m: meter.Meter, c: state.Core, name: str, now: int) uses console {
-    if due(m, now) {
-        write(frame(m, c, name, now, terminal.size()));
+export fn draw(d: Display, swarms: list[swarm.Swarm], port: int, now: int) uses console {
+    if due(d, map(swarms, fn(s) => s.meter), now) {
+        write(frame(d, swarms, port, now, terminal.size()));
     }
 }
 
 # Whether it is time to draw again; when it is, the speeds are brought up to date.
-fn due(m: meter.Meter, now: int) -> bool {
-    if not m.on or now - m.drawn_at < draw_ms {
+fn due(d: Display, meters: list[meter.Meter], now: int) -> bool {
+    if not d.on or now - d.drawn_at < draw_ms {
         return false;
     }
-    set m.drawn_at = now;
-    meter.measure(m, now);
+    set d.drawn_at = now;
+    for m in meters {
+        meter.measure(m, now);
+    }
     return true;
 }
 
-# The whole screen as one write: every row from the top, each cleared to its end.
-fn frame(m: meter.Meter, c: state.Core, name: str, now: int, size: result[terminal.Size]) -> str {
+# The whole screen as one write: every row from the top, each cleared to its end. One file gets its
+# details, several a line each.
+fn frame(
+    d: Display,
+    swarms: list[swarm.Swarm],
+    port: int,
+    now: int,
+    size: result[terminal.Size]
+) -> str {
     let z = value_or(size, new terminal.Size { rows: 24, columns: 80 });
+    var lines = overview(d, swarms, port, now, z.rows, z.columns);
+    if len(swarms) == 1 {
+        let s = swarms[0];
+        set lines = detail.render(d.started, s.meter, s.c, s.name, now, z.rows, z.columns);
+    }
     let out = new list[str];
-    for i, line in render(m, c, name, now, z.rows, z.columns) {
+    for i, line in lines {
         push(out, paint.esc + str(i + 1) + ";1H" + line + paint.esc + "0m" + paint.esc + "K");
     }
     return join(out, "");
 }
 
-# The screen's lines, each at most cols columns.
+# What the tracker last said, in a few words.
+fn tracker_cell(m: meter.Meter) -> paint.Span {
+    if m.tracker_error != "" {
+        return new paint.Span { style: detail.error_style, text: m.tracker_error };
+    }
+    if m.swarm_peers < 0 {
+        return new paint.Span { style: detail.label_style, text: "announcing…" };
+    }
+    return new paint.Span {
+        style: detail.value_style,
+        text: format("{} {}", m.swarm_peers, detail.plural(m.swarm_peers, "peer"))
+    };
+}
+
+# The screen of several files: the totals, then a line for each file.
 @spec("screen")
-export fn render(
-    m: meter.Meter,
-    c: state.Core,
-    name: str,
+export fn overview(
+    d: Display,
+    swarms: list[swarm.Swarm],
+    port: int,
     now: int,
     rows: int,
     cols: int
 ) -> list[str] {
-    let left = c.size - store.lacking(c, c.ours);
-    var status = format("downloading {}", units.percent(left, c.size));
-    if core.complete(c) {
-        set status = "seeding";
+    let lacking = filter(swarms, fn(s) => not core.complete(s.c));
+    var status = "seeding";
+    if len(lacking) > 0 {
+        set status = format("downloading {} of {}", len(lacking), len(swarms));
     }
-    let title = " svorm  " + name;
+    let title = format(" svorm  {} files", len(swarms));
     let gap = max(1, cols - text.display_width(title) - text.display_width(status) - 1);
-    var out = [
+    let out = [
         paint.paint(
             [
                 new paint.Span {
-                    style: title_style,
+                    style: detail.title_style,
                     text: title + text.repeat(" ", gap) + status + " "
                 }
             ],
             cols
-        )
+        ),
+        ""
     ];
-    push(out, "");
-    push(out, row(
-        "File",
-        [
-            new paint.Span {
-                style: value_style,
-                text: format(
-                    "data/{}  {} in {} pieces of {}",
-                    name,
-                    units.human(c.size),
-                    c.n,
-                    units.human(
-                        c.piece_size
-                    )
-                )
-            }
-        ],
-        cols
-    ));
-    push(out, row(
-        "Progress",
-        [
-            new paint.Span {
-                style: have_style,
-                text: bar(left, c.size, min(30, max(10, cols - 50))) + " "
-            },
-            new paint.Span {
-                style: value_style,
-                text: format(
-                    "{}  {} of {}",
-                    units.percent(left, c.size),
-                    units.human(left),
-                    units.human(
-                        c.size
-                    )
-                )
-            }
-        ],
-        cols
-    ));
-    push(out, row(
+    var down = 0;
+    var up = 0;
+    var down_s = 0;
+    var up_s = 0;
+    for s in swarms {
+        set down = down + s.meter.down;
+        set up = up + s.meter.up;
+        set down_s = down_s + s.meter.down_per_s;
+        set up_s = up_s + s.meter.up_per_s;
+    }
+    push(out, detail.row(
         "Speed",
         [
-            new paint.Span { style: down_style, text: "↓ " + units.human(m.down_per_s) + "/s  " },
-            new paint.Span { style: up_style, text: "↑ " + units.human(m.up_per_s) + "/s" },
+            new paint.Span { style: detail.down_style, text: "↓ " + units.human(down_s) + "/s  " },
+            new paint.Span { style: detail.up_style, text: "↑ " + units.human(up_s) + "/s" },
             new paint.Span {
-                style: label_style,
-                text: format("   total ↓ {} ↑ {}", units.human(m.down), units.human(m.up))
+                style: detail.label_style,
+                text: format("   total ↓ {} ↑ {}", units.human(down), units.human(up))
             }
         ],
         cols
     ));
-    push(out, row("Tracker", tracker_spans(m, now), cols));
-    push(out, row(
-        "Listening",
-        [
+    let up_for = units.duration(now - d.started);
+    let listening = new paint.Span {
+        style: detail.value_style,
+        text: format("0.0.0.0:{}  up {}", port, up_for)
+    };
+    push(out, detail.row("Listening", [listening], cols));
+    push(out, "");
+    let heading = "   " + text.align_left("FILE", 24) + text.align_right("SIZE", 10) + text.align_right("DONE", 8) + text.align_right("↓", 13) + text.align_right("↑", 13) + text.align_right("PEERS", 7) + "  TRACKER";
+    push(out, paint.paint([new paint.Span { style: detail.label_style, text: heading }], cols));
+    for s in swarms {
+        let have = s.c.size - store.lacking(s.c, s.c.ours);
+        let open = len(filter(s.c.links, fn(l) => l.stage == 2));
+        let spans = [
             new paint.Span {
-                style: value_style,
-                text: format("0.0.0.0:{}  up {}", c.port, units.duration(now - m.started))
+                style: detail.value_style,
+                text: "   " + text.align_left(text.truncate(s.name, 23, "…"), 24) + text.align_right(units.human(s.c.size), 10) + text.align_right(units.percent(have, s.c.size), 8)
+            },
+            new paint.Span {
+                style: detail.down_style,
+                text: text.align_right(units.human(s.meter.down_per_s) + "/s", 13)
+            },
+            new paint.Span {
+                style: detail.up_style,
+                text: text.align_right(units.human(s.meter.up_per_s) + "/s", 13)
+            },
+            new paint.Span {
+                style: detail.value_style,
+                text: text.align_right(str(open), 7) + "  "
             }
-        ],
-        cols
-    ));
-    push(out, "");
-    push(out, paint.paint([new paint.Span { style: head_style, text: " Pieces" }], cols));
-    for l in piece_map(c, max(10, cols - 2), 3) {
-        push(out, " " + l);
-    }
-    push(out, "");
-    for l in peer_rows(m, c, cols) {
-        push(out, l);
-    }
-    if len(out) > rows - 1 {
-        set out = slice(out, 0, max(0, rows - 1));
-    }
-    while len(out) < rows - 1 {
-        push(out, "");
-    }
-    push(out, paint.paint(
-        [new paint.Span { style: label_style, text: " Ctrl-C stops the peer" }],
-        cols
-    ));
-    return out;
-}
-
-fn tracker_spans(m: meter.Meter, now: int) -> list[paint.Span] {
-    let next = format("  next announce in {}", units.duration(max(0, m.next_announce - now)));
-    if m.tracker_error != "" {
-        return [
-            new paint.Span { style: error_style, text: m.tracker_error },
-            new paint.Span { style: label_style, text: next }
         ];
+        push(spans, tracker_cell(s.meter));
+        push(out, paint.paint(spans, cols));
     }
-    if m.swarm_peers < 0 {
-        return [new paint.Span { style: label_style, text: "announcing…" }];
-    }
-    return [
-        new paint.Span {
-            style: value_style,
-            text: format("{} other {} in the swarm", m.swarm_peers, plural(m.swarm_peers, "peer"))
-        },
-        new paint.Span { style: label_style, text: next }
-    ];
-}
-
-fn plural(n: int, word: str) -> str {
-    if n == 1 {
-        return word;
-    }
-    return word + "s";
-}
-
-fn row(label: str, spans: list[paint.Span], cols: int) -> str {
-    let all_spans = [new paint.Span { style: label_style, text: " " + text.align_left(label, 10) }];
-    for s in spans {
-        push(all_spans, s);
-    }
-    return paint.paint(all_spans, cols);
-}
-
-# One cell per run of pieces, up to `lines` lines of `width`: █ all ours, ▓ some ours or asked for, ░ none.
-fn piece_map(c: state.Core, width: int, lines: int) -> list[str] {
-    let cells = min(c.n, width * lines);
-    let out = new list[str];
-    var line = "";
-    for k in 0..cells {
-        let from = k * c.n / cells;
-        let to = max(from + 1, (k + 1) * c.n / cells);
-        var owned = 0;
-        var asked = false;
-        for i in from..to {
-            if c.ours[i] {
-                set owned = owned + 1;
-            }
-            if c.pending[i] {
-                set asked = true;
-            }
-        }
-        if owned == to - from {
-            set line = line + paint.esc + have_style + "m█";
-        } else if owned > 0 or asked {
-            set line = line + paint.esc + some_style + "m▓";
-        } else {
-            set line = line + paint.esc + none_style + "m░";
-        }
-        if (k + 1) % width == 0 or k == cells - 1 {
-            push(out, line + paint.esc + "0m");
-            set line = "";
-        }
-    }
-    return out;
-}
-
-fn peer_rows(m: meter.Meter, c: state.Core, cols: int) -> list[str] {
-    let open = len(filter(c.links, fn(l) => l.stage == 2));
-    let heading = format(" Peers  {} connected, {} banned", open, len(c.banned));
-    let out = [paint.paint([new paint.Span { style: head_style, text: heading }], cols)];
-    if len(c.links) == 0 {
-        return out;
-    }
-    push(out, paint.paint(
-        [
-            new paint.Span {
-                style: label_style,
-                text: "   " + text.align_left("PEER", 22) + text.align_right("HAS", 7) + text.align_right("ASKED", 7) + text.align_right("↓", 12) + text.align_right("↑", 12)
-            }
-        ],
-        cols
-    ));
-    for l in c.links {
-        var peer = core.address(l.host, l.port);
-        if l.port == 0 {
-            set peer = l.host + ":?";
-        }
-        var has_text = "hello";
-        if l.stage == 2 {
-            set has_text = units.percent(c.size - store.lacking(c, l.owned), c.size);
-        }
-        push(out, paint.paint(
-            [
-                new paint.Span {
-                    style: value_style,
-                    text: "   " + text.align_left(peer, 22) + text.align_right(has_text, 7)
-                },
-                new paint.Span { style: label_style, text: text.align_right(str(len(l.asked)), 7) },
-                new paint.Span {
-                    style: down_style,
-                    text: text.align_right(units.human(get_or(m.down_by, l.id, 0)), 12)
-                },
-                new paint.Span {
-                    style: up_style,
-                    text: text.align_right(units.human(get_or(m.up_by, l.id, 0)), 12)
-                }
-            ],
-            cols
-        ));
-    }
-    return out;
-}
-
-fn bar(done: int, total: int, width: int) -> str {
-    let full = done * width / max(1, total);
-    return text.repeat("█", full) + text.repeat("░", width - full);
+    return detail.fill(out, rows, cols);
 }
 
 fn sample_core() -> state.Core {
@@ -323,26 +206,30 @@ fn sample_core() -> state.Core {
 test "the screen fills the terminal, never wider, and shows progress, speeds and peers" {
     let c = sample_core();
     let m = meter.new_meter(0);
-    set m.on = true;
+    let d = new_display(0);
+    set d.on = true;
     meter.got(m, 1, 32768);
     meter.sent(m, 1, 16384);
     meter.announced(m, "", 2, 30000);
-    expect(due(m, 2000));
-    expect(not due(m, 2100));
+    expect(due(d, [m], 2000));
+    expect(not due(d, [m], 2100));
     expect_eq(m.down_per_s, 16384);
     meter.got(m, 1, 16384);
-    expect(due(m, 2500));
+    expect(due(d, [m], 2500));
     expect_eq(m.down_per_s, 16384);
-    expect(due(m, 3000));
+    expect(due(d, [m], 3000));
     expect_eq(m.down_per_s, 16384);
     for size in [[30, 100], [8, 20], [3, 12]] {
-        let lines = render(m, c, "f.bin", 2000, size[0], size[1]);
+        let lines = detail.render(d.started, m, c, "f.bin", 2000, size[0], size[1]);
         expect_eq(len(lines), size[0]);
         for l in lines {
             expect(text.display_width(paint.plain(l)) <= size[1]);
         }
     }
-    let screen = join(map(render(m, c, "f.bin", 2000, 30, 100), paint.plain), "\n");
+    let screen = join(
+        map(detail.render(d.started, m, c, "f.bin", 2000, 30, 100), paint.plain),
+        "\n"
+    );
     expect(text.contains(screen, "downloading 50.0%"));
     expect(text.contains(screen, "↓ 16.0 KiB/s"));
     expect(text.contains(screen, "2 other peers in the swarm  next announce in 28s"));
@@ -352,17 +239,17 @@ test "the screen fills the terminal, never wider, and shows progress, speeds and
     expect(text.contains(screen, "██░░"));
     meter.announced(m, "", 0, 30000);
     expect(text.contains(
-        join(map(render(m, c, "f.bin", 2000, 30, 100), paint.plain), "\n"),
+        join(map(detail.render(d.started, m, c, "f.bin", 2000, 30, 100), paint.plain), "\n"),
         "0 other peers in"
     ));
     meter.announced(m, "", 1, 30000);
     expect(text.contains(
-        join(map(render(m, c, "f.bin", 2000, 30, 100), paint.plain), "\n"),
+        join(map(detail.render(d.started, m, c, "f.bin", 2000, 30, 100), paint.plain), "\n"),
         "1 other peer in"
     ));
     meter.announced(m, "tracker: refused", -1, 31000);
     expect(text.contains(
-        join(map(render(m, c, "f.bin", 2000, 30, 100), paint.plain), "\n"),
+        join(map(detail.render(d.started, m, c, "f.bin", 2000, 30, 100), paint.plain), "\n"),
         "tracker: refused"
     ));
 }
@@ -378,13 +265,14 @@ test "one screen, exactly" {
     let _ = core.open_link(c, 2, "10.0.0.3", 0);
     set c.banned["10.0.0.4:7001"] = true;
     let m = meter.new_meter(1000);
-    set m.on = true;
+    let d = new_display(1000);
+    set d.on = true;
     meter.got(m, 1, 40000);
     meter.sent(m, 1, 3000);
     meter.sent(m, 2, 500);
     meter.announced(m, "", 3, 30000);
-    expect(due(m, 5000));
-    expect_eq(map(render(m, c, "f.bin", 5000, 20, 72), paint.plain), [
+    expect(due(d, [m], 5000));
+    expect_eq(map(detail.render(d.started, m, c, "f.bin", 5000, 20, 72), paint.plain), [
         " svorm  f.bin                                         downloading 50.0% ",
         "",
         " File      data/f.bin  64.0 KiB in 4 pieces of 16.0 KiB",
@@ -406,7 +294,45 @@ test "one screen, exactly" {
         "",
         " Ctrl-C stops the peer"
     ]);
-    expect_eq(map(piece_map(c, 2, 1), paint.plain), ["█▓"]);
-    expect_eq(map(piece_map(c, 3, 2), paint.plain), ["██▓", "░"]);
-    expect_eq(map(piece_map(c, 1, 1), paint.plain), ["▓"]);
+    expect_eq(map(detail.piece_map(c, 2, 1), paint.plain), ["█▓"]);
+    expect_eq(map(detail.piece_map(c, 3, 2), paint.plain), ["██▓", "░"]);
+    expect_eq(map(detail.piece_map(c, 1, 1), paint.plain), ["▓"]);
+}
+
+@spec("screen")
+test "several files: totals, then a line each" {
+    let a = swarm.open_sample("a.bin", sample_core());
+    let long_name = "a-name-much-longer-than-the-column-allows.iso";
+    let b = swarm.open_sample(long_name, sample_core());
+    for i in 0..4 {
+        set b.c.ours[i] = true;
+    }
+    meter.got(a.meter, 1, 40000);
+    meter.measure(a.meter, 1000);
+    meter.announced(a.meter, "", 3, 30000);
+    meter.announced(b.meter, "tracker: refused", -1, 31000);
+    let d = new_display(0);
+    let lines = overview(d, [a, b], 41007, 5000, 12, 100);
+    expect_eq(len(lines), 12);
+    for l in lines {
+        expect(text.display_width(paint.plain(l)) <= 100);
+    }
+    let plain = map(lines, paint.plain);
+    expect(text.contains(plain[0], " svorm  2 files"));
+    expect(text.contains(plain[0], "downloading 1 of 2"));
+    expect(text.contains(plain[2], "↓ 39.1 KiB/s"));
+    expect(text.contains(plain[3], "0.0.0.0:41007  up 5s"));
+    expect(text.contains(plain[6], "a.bin"));
+    expect(text.contains(plain[6], "50.0%"));
+    expect(text.contains(plain[6], "39.1 KiB/s"));
+    expect(text.ends_with(plain[6], "3 peers"));
+    expect(text.contains(plain[7], "a-name-much-longer-tha…"));
+    expect(text.contains(plain[7], "100.0%"));
+    expect(text.contains(plain[7], "tracker: refused"));
+    expect(text.contains(plain[11], "Ctrl-C stops the peer"));
+    for i in 0..4 {
+        set a.c.ours[i] = true;
+    }
+    expect(text.contains(paint.plain(overview(d, [a, b], 41007, 5000, 12, 100)[0]), "seeding"));
+    expect_eq(len(overview(d, [a, b], 41007, 5000, 3, 20)), 3);
 }

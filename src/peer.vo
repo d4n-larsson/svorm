@@ -1,3 +1,5 @@
+# The peer process: one listening port for every swarm it shares, its connections, and the loop that
+# runs the protocol, the announces and the screen.
 import core;
 import manifest;
 import meter;
@@ -5,20 +7,15 @@ import requests;
 import screen;
 import state;
 import std.bytes;
-import std.fs;
 import std.http;
-import std.json;
 import std.tcp;
 import std.text;
-import store;
+import swarm;
 import wire;
 
-export effects Net = net, serve;
-export effects Disk = file.read("data/"), file.write("data/"), file.delete("data/");
-
-# What a peer process needs: the checked swarm file and the request timeout.
+# What a peer process needs: the checked swarm files, the request timeout and the port.
 export record Settings {
-    m: manifest.Manifest;
+    ms: list[manifest.Manifest];
     timeout_ms: int;
     # The port to listen on, 0 for a free one.
     port: int;
@@ -29,73 +26,58 @@ export record Settings {
 const wait_ms = 100;
 const dial_ms = 500;
 
-# A connection and the length of the frame body it waits for (0: a frame header).
+# The most connections over all swarms: tcp.wait takes 256 at most, the listener included.
+const max_wires = 250;
+
+# A connection: the length of the frame body it waits for (0: a frame header), its swarm (-1 for one
+# that connected to us until its HELLO says which) and when it opened.
 record Wire {
     sock: tcp.Conn[uses net, serve];
     want: int;
+    swarm: int;
+    opened: int;
 }
 
 record Peer {
-    c: state.Core;
-    name: str;
-    tracker: str;
+    swarms: list[swarm.Swarm];
     listener: tcp.Listener;
     wires: map[int, Wire];
     next_id: int;
-    next_announce: int;
-    interval_ms: int;
-    assembled: bool;
-    meter: meter.Meter;
-    # The peers of the last announce not dialed yet: one is dialed each step, as a peer that does not
-    # answer holds the step for up to dial_ms.
-    to_dial: list[Entry];
+    timeout_ms: int;
+    display: screen.Display;
 }
 
-record Entry {
-    ip: str;
-    port: int;
-    left: int;
-}
-
-record Listing {
-    interval_ms: int;
-    peers: list[Entry];
-}
-
-# Runs the peer until SIGTERM or Ctrl-C, then tells the tracker it leaves.
-export fn run(st: Settings) -> result[void] uses console, clock, random, Disk, Net {
+# Runs the peer until SIGTERM or Ctrl-C, then tells the trackers it leaves.
+export fn run(st: Settings) -> result[void] uses console, clock, random, swarm.Disk, swarm.Net {
     let l = try map_err(
         tcp.listen(format("0.0.0.0:{}", st.port)),
         fn(e) => format("cannot listen on port {}: {}", st.port, tcp.tcp_error_text(e))
     );
-    let c = state.new_core(st.m, l.port, st.timeout_ms);
+    let swarms = new list[swarm.Swarm];
+    for m in st.ms {
+        push(swarms, try swarm.open(m, l.port, st.timeout_ms, now_ms()));
+    }
     let p = new Peer {
-        c: c,
-        name: st.m.name,
-        tracker: st.m.tracker,
+        swarms: swarms,
         listener: l,
         wires: new map[int, Wire],
         next_id: 1,
-        next_announce: 0,
-        interval_ms: 1000,
-        assembled: try load(c, st.m.name),
-        meter: meter.new_meter(now_ms()),
-        to_dial: []
+        timeout_ms: st.timeout_ms,
+        display: screen.new_display(now_ms())
     };
-    screen.start(p.meter);
+    screen.start(p.display);
     let r = serve(p);
-    screen.stop(p.meter);
+    screen.stop(p.display);
     return r;
 }
 
-fn serve(p: Peer) -> result[void] uses console, clock, random, Disk, Net {
+fn serve(p: Peer) -> result[void] uses console, clock, random, swarm.Disk, swarm.Net {
     while not http.stopping() {
         try step(p);
-        screen.draw(p.meter, p.c, p.name, now_ms());
+        screen.draw(p.display, p.swarms, p.listener.port, now_ms());
     }
-    match post_announce(p, true) {
-        case ok(_), err(_) {
-        }
+    for s in p.swarms {
+        swarm.leave(s);
     }
     for id in keys(p.wires) {
         close_link(p, id);
@@ -104,93 +86,29 @@ fn serve(p: Peer) -> result[void] uses console, clock, random, Disk, Net {
     return ok();
 }
 
-# Takes the pieces already on disk; whether data/NAME is the complete file. When it is not, its good
-# pieces are copied beside the others, which is where pieces are served from until the file is whole.
-fn load(c: state.Core, name: str) -> result[bool] uses Disk {
-    let path = store.file_path(name);
-    if offer_from(c, path) and try fs.info(path) == fs.Info.file(c.size) {
-        try fs.delete_tree(store.parts_dir(name));
-        return ok(true);
-    }
-    try fs.make_dir(store.parts_dir(name));
-    for i in 0..c.n {
-        if c.ours[i] {
-            try fs.write_bytes(store.part_path(name, i), try read_piece(c, path, i));
-        } else {
-            let _ = core.offer(c, i, value_or(
-                fs.read_bytes(store.part_path(name, i)),
-                bytes.from_text(
-                    ""
-                )
-            ));
+# Lets the protocol of each swarm ask for blocks, announces and dials when it is time, then sleeps until
+# a connection has something to read or another is waiting (at most wait_ms) and handles those.
+fn step(p: Peer) -> result[void] uses clock, random, swarm.Disk, swarm.Net {
+    for k, s in p.swarms {
+        try perform(p, k, requests.tick(s.c, now_ms(), random_int(0, 2147483647)));
+        if not s.assembled and core.complete(s.c) {
+            try swarm.assemble(s);
+        }
+        if now_ms() >= s.next_announce {
+            swarm.announce(s, now_ms());
+        }
+        if len(s.to_dial) > 0 {
+            let e = s.to_dial[0];
+            set s.to_dial = slice(s.to_dial, 1, len(s.to_dial));
+            let room = len(s.c.links) < core.max_links and len(p.wires) < max_wires;
+            if room and not core.known(s.c, e.ip, e.port) {
+                dial(p, k, e.ip, e.port);
+            }
         }
     }
-    return ok(false);
-}
-
-# Takes the good pieces of a copy of the file; whether every piece was good.
-fn offer_from(c: state.Core, path: str) -> bool uses file.read {
-    var good = true;
-    for i in 0..c.n {
-        if not core.offer(c, i, value_or(read_piece(c, path, i), bytes.from_text(""))) {
-            set good = false;
-        }
-    }
-    return good;
-}
-
-fn read_piece(c: state.Core, path: str, i: int) -> result[bytes] uses file.read {
-    return fs.read_at(path, i * c.piece_size, manifest.piece_len(c.size, c.piece_size, i));
-}
-
-# Puts the pieces together as data/NAME, in place of a damaged one, and drops them.
-@spec("peer/storage")
-fn assemble(p: Peer) -> result[void] uses Disk {
-    let whole = store.assembly_path(p.name);
-    try fs.delete_tree(whole);
-    for i in 0..p.c.n {
-        try fs.append_bytes(whole, try fs.read_bytes(store.part_path(p.name, i)));
-    }
-    try fs.replace_file(whole, store.file_path(p.name));
-    try fs.delete_tree(store.parts_dir(p.name));
-    set p.assembled = true;
-    return ok();
-}
-
-# A BLOCK frame of block b of piece i from disk, or a BUSY when it cannot be read.
-fn block_frame(p: Peer, i: int, b: int) -> bytes uses file.read {
-    let n = state.block_len(p.c, i, b);
-    var data = fs.read_at(store.file_path(p.name), i * p.c.piece_size + b * wire.block_size, n);
-    if not p.assembled {
-        set data = fs.read_at(store.part_path(p.name, i), b * wire.block_size, n);
-    }
-    match data {
-        case ok(d) {
-            let at = bytes.from_uint_be(i, 4) + bytes.from_uint_be(b, 4);
-            return wire.encode(wire.block, at + d);
-        }
-        case err(_) {
-            return wire.block_frame(wire.busy, i, b);
-        }
-    }
-}
-
-# Lets the protocol ask for pieces and announces when it is time, then sleeps until a connection has
-# something to read or another is waiting (at most wait_ms) and handles those.
-fn step(p: Peer) -> result[void] uses clock, random, Disk, Net {
-    try perform(p, requests.tick(p.c, now_ms(), random_int(0, 2147483647)));
-    if not p.assembled and core.complete(p.c) {
-        try assemble(p);
-        set p.next_announce = 0;
-    }
-    if now_ms() >= p.next_announce {
-        announce(p);
-    }
-    if len(p.to_dial) > 0 {
-        let e = p.to_dial[0];
-        set p.to_dial = slice(p.to_dial, 1, len(p.to_dial));
-        if not core.known(p.c, e.ip, e.port) and len(p.c.links) < core.max_links {
-            dial(p, e.ip, e.port);
+    for id, w in p.wires {
+        if w.swarm < 0 and now_ms() - w.opened >= p.timeout_ms {
+            close_link(p, id);
         }
     }
     let ids = keys(p.wires);
@@ -207,13 +125,20 @@ fn step(p: Peer) -> result[void] uses clock, random, Disk, Net {
     return ok();
 }
 
-fn accept_one(p: Peer) uses Net {
+# A connection to us: its swarm is known from its HELLO.
+fn accept_one(p: Peer) uses clock, swarm.Net {
     match tcp.accept(p.listener, 1) {
         case ok(conn) {
-            if len(p.c.links) >= core.max_links {
+            if len(p.wires) >= max_wires {
                 tcp.close_conn(conn);
             } else {
-                add_link(p, conn, slice(conn.peer, 0, text.rfind(conn.peer, ":")), 0);
+                set p.wires[p.next_id] = new Wire {
+                    sock: conn,
+                    want: 0,
+                    swarm: -1,
+                    opened: now_ms()
+                };
+                set p.next_id = p.next_id + 1;
             }
         }
         case err(_) {
@@ -221,27 +146,69 @@ fn accept_one(p: Peer) uses Net {
     }
 }
 
-fn add_link(p: Peer, s: tcp.Conn[uses net, serve], host: str, port: int) uses Net {
-    let id = p.next_id;
-    set p.next_id = id + 1;
-    set p.wires[id] = new Wire { sock: s, want: 0 };
-    for o in core.open_link(p.c, id, host, port) {
-        act(p, o);
+fn dial(p: Peer, k: int, ip: str, port: int) uses clock, swarm.Net {
+    match tcp.connect(ip, port, dial_ms) {
+        case ok(conn) {
+            let id = p.next_id;
+            set p.next_id = id + 1;
+            set p.wires[id] = new Wire { sock: conn, want: 0, swarm: k, opened: now_ms() };
+            for o in core.open_link(p.swarms[k].c, id, ip, port) {
+                act(p, o);
+            }
+        }
+        case err(_) {
+        }
     }
 }
 
+# The swarm whose id a HELLO payload carries, or -1.
+@spec("peer/opening")
+fn swarm_of(swarms: list[swarm.Swarm], payload: bytes) -> int {
+    if len(payload) != 34 {
+        return -1;
+    }
+    for k, s in swarms {
+        if slice(payload, 0, 32) == s.c.id {
+            return k;
+        }
+    }
+    return -1;
+}
+
+# The first frame of a connection to us: a HELLO of a swarm we share, answered with ours; else it closes.
+fn identify(p: Peer, id: int, f: wire.Frame) -> result[void] uses clock, swarm.Disk, swarm.Net {
+    let k = swarm_of(p.swarms, f.payload);
+    if f.kind != wire.hello or k < 0 or len(p.swarms[k].c.links) >= core.max_links {
+        close_link(p, id);
+        return ok();
+    }
+    let w = p.wires[id];
+    set w.swarm = k;
+    let c = p.swarms[k].c;
+    for o in core.open_link(c, id, slice(w.sock.peer, 0, text.rfind(w.sock.peer, ":")), 0) {
+        act(p, o);
+    }
+    return perform(p, k, core.on_frame(c, id, f.kind, f.payload, now_ms()));
+}
+
 # Handles the frames that have arrived on a connection, a few at most.
-fn poll(p: Peer, id: int) -> result[void] uses clock, Disk, Net {
+fn poll(p: Peer, id: int) -> result[void] uses clock, swarm.Disk, swarm.Net {
     for _ in 0..16 {
         if not has(p.wires, id) {
             return ok();
         }
-        match next_frame(p.wires[id]) {
+        let w = p.wires[id];
+        match next_frame(w) {
             case ok(f) {
-                if f.kind == wire.block {
-                    meter.got(p.meter, id, len(f.payload) - 8);
+                if w.swarm < 0 {
+                    try identify(p, id, f);
+                } else {
+                    let s = p.swarms[w.swarm];
+                    if f.kind == wire.block {
+                        meter.got(s.meter, id, len(f.payload) - 8);
+                    }
+                    try perform(p, w.swarm, core.on_frame(s.c, id, f.kind, f.payload, now_ms()));
                 }
-                try perform(p, core.on_frame(p.c, id, f.kind, f.payload, now_ms()));
             }
             case err(e) {
                 if e != "wait" {
@@ -255,7 +222,7 @@ fn poll(p: Peer, id: int) -> result[void] uses clock, Disk, Net {
 }
 
 # The next whole frame, err("wait") when it has not all come, or another err when the connection must close.
-fn next_frame(w: Wire) -> result[wire.Frame] uses Net {
+fn next_frame(w: Wire) -> result[wire.Frame] uses swarm.Net {
     if w.want == 0 {
         let head = try map_err(tcp.read_exact(w.sock, 4, 1), wait_or_close);
         let n = bytes.to_uint_be(head, 0, 4);
@@ -276,17 +243,18 @@ fn wait_or_close(e: tcp.TcpError) -> str {
     return tcp.tcp_error_text(e);
 }
 
-# Does what the protocol asked, in order: a piece is on disk before the HAVEs after it are sent.
+# Does what swarm k's protocol asked, in order: a piece is on disk before the HAVEs after it are sent.
 @spec("peer/storage")
-fn perform(p: Peer, outs: list[state.Out]) -> result[void] uses Disk, Net {
+fn perform(p: Peer, k: int, outs: list[state.Out]) -> result[void] uses swarm.Disk, swarm.Net {
+    let s = p.swarms[k];
     for o in outs {
         match o {
-            case save(s) {
-                try fs.write_bytes(store.part_path(p.name, s.piece), s.data);
+            case save(v) {
+                try swarm.save(s, v.piece, v.data);
             }
             case upload(u) {
-                let frame = block_frame(p, u.piece, u.block);
-                meter.sent(p.meter, u.link, len(frame) - 13);
+                let frame = swarm.block_frame(s, u.piece, u.block);
+                meter.sent(s.meter, u.link, len(frame) - 13);
                 act(p, state.Out.send { link: u.link, data: frame });
             }
             case send(_), close(_) {
@@ -297,7 +265,7 @@ fn perform(p: Peer, outs: list[state.Out]) -> result[void] uses Disk, Net {
     return ok();
 }
 
-fn act(p: Peer, o: state.Out) uses Net {
+fn act(p: Peer, o: state.Out) uses swarm.Net {
     match o {
         case send(s) {
             if has(p.wires, s.link) {
@@ -319,64 +287,32 @@ fn act(p: Peer, o: state.Out) uses Net {
 }
 
 fn close_link(p: Peer, id: int) {
-    state.drop(p.c, id);
     if has(p.wires, id) {
-        tcp.close_conn(p.wires[id].sock);
+        let w = p.wires[id];
+        if w.swarm >= 0 {
+            state.drop(p.swarms[w.swarm].c, id);
+        }
+        tcp.close_conn(w.sock);
         remove(p.wires, id);
     }
 }
 
-fn announce_body(c: state.Core, stopped: bool) -> str {
-    let fields = format(
-        "\"swarm\": \"{}\", \"port\": {}, \"left\": {}",
-        bytes.to_hex(c.id),
-        c.port,
-        store.left(c)
-    );
-    if stopped {
-        return "{" + fields + ", \"stopped\": true}";
-    }
-    return "{" + fields + "}";
+fn sample_swarm(name: str, content: str) -> swarm.Swarm {
+    return swarm.open_sample(name, state.new_core(
+        manifest.build(name, bytes.from_text(content), 16384),
+        5000,
+        1500
+    ));
 }
 
-fn parse_listing(body: str) -> result[Listing] {
-    return json.from_json(try json.parse_json(body));
-}
-
-# Tells the tracker where we are and what we lack, and takes the peers it lists to dial.
-fn announce(p: Peer) uses clock, Net {
-    set p.next_announce = now_ms() + p.interval_ms;
-    match post_announce(p, false) {
-        case ok(found) {
-            set p.interval_ms = found.interval_ms;
-            set p.next_announce = now_ms() + found.interval_ms;
-            meter.announced(p.meter, "", len(found.peers), p.next_announce);
-            set p.to_dial = found.peers;
-        }
-        case err(e) {
-            meter.announced(p.meter, "tracker: " + e, -1, p.next_announce);
-        }
-    }
-}
-
-fn post_announce(p: Peer, stopped: bool) -> result[Listing] uses Net {
-    let headers = [new http.Header { name: "Content-Type", value: "application/json" }];
-    let r = try http.send(
-        "POST",
-        p.tracker + "/announce",
-        headers,
-        announce_body(p.c, stopped),
-        2000
-    );
-    return parse_listing(r.body);
-}
-
-fn dial(p: Peer, ip: str, port: int) uses Net {
-    match tcp.connect(ip, port, dial_ms) {
-        case ok(conn) {
-            add_link(p, conn, ip, port);
-        }
-        case err(_) {
-        }
-    }
+@spec("peer/opening")
+test "a connection to us belongs to the swarm its HELLO names" {
+    let a = sample_swarm("a.bin", "aaaa");
+    let b = sample_swarm("b.bin", "bbbb");
+    let port = bytes.from_uint_be(7001, 2);
+    expect_eq(swarm_of([a, b], b.c.id + port), 1);
+    expect_eq(swarm_of([a, b], a.c.id + port), 0);
+    expect_eq(swarm_of([a, b], a.c.id), -1);
+    expect_eq(swarm_of([a, b], a.c.id + port + port), -1);
+    expect_eq(swarm_of([a], b.c.id + port), -1);
 }

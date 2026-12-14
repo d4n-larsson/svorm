@@ -1,0 +1,211 @@
+# One shared file in a peer process: its protocol state, where its pieces are, and its tracker.
+import core;
+import manifest;
+import meter;
+import state;
+import std.bytes;
+import std.fs;
+import std.http;
+import std.json;
+import store;
+import wire;
+
+export effects Net = net, serve;
+export effects Disk = file.read("data/"), file.write("data/"), file.delete("data/");
+
+# How long after a failed announce the tracker is asked again.
+const retry_ms = 10000;
+
+export record Swarm {
+    c: state.Core;
+    name: str;
+    tracker: str;
+    next_announce: int;
+    interval_ms: int;
+    # Whether the tracker answered the last announce.
+    answered: bool;
+    assembled: bool;
+    meter: meter.Meter;
+    # The peers of the last announce not dialed yet: one is dialed each step, as a peer that does not
+    # answer holds the step for up to a dial's limit.
+    to_dial: list[Entry];
+}
+
+export record Entry {
+    ip: str;
+    port: int;
+    left: int;
+}
+
+record Listing {
+    interval_ms: int;
+    peers: list[Entry];
+}
+
+# The swarm of a checked swarm file, with the pieces already on disk.
+export fn open(m: manifest.Manifest, port: int, timeout_ms: int, now: int) -> result[Swarm]
+    uses Disk {
+    let c = state.new_core(m, port, timeout_ms);
+    return ok(new Swarm {
+        c: c,
+        name: m.name,
+        tracker: m.tracker,
+        next_announce: 0,
+        interval_ms: 1000,
+        answered: false,
+        assembled: try load(c, m.name),
+        meter: meter.new_meter(now),
+        to_dial: []
+    });
+}
+
+# A swarm for tests, of a core already made.
+export fn open_sample(name: str, c: state.Core) -> Swarm {
+    return new Swarm {
+        c: c,
+        name: name,
+        tracker: manifest.tracker_url,
+        next_announce: 0,
+        interval_ms: 1000,
+        answered: false,
+        assembled: false,
+        meter: meter.new_meter(0),
+        to_dial: []
+    };
+}
+
+# Takes the pieces already on disk; whether data/NAME is the complete file. When it is not, its good
+# pieces are copied beside the others, which is where pieces are served from until the file is whole.
+fn load(c: state.Core, name: str) -> result[bool] uses Disk {
+    let path = store.file_path(name);
+    if offer_from(c, path) and try fs.info(path) == fs.Info.file(c.size) {
+        try fs.delete_tree(store.parts_dir(name));
+        return ok(true);
+    }
+    try fs.make_dir(store.parts_dir(name));
+    for i in 0..c.n {
+        if c.ours[i] {
+            try fs.write_bytes(store.part_path(name, i), try read_piece(c, path, i));
+        } else {
+            let _ = core.offer(c, i, value_or(
+                fs.read_bytes(store.part_path(name, i)),
+                bytes.from_text(
+                    ""
+                )
+            ));
+        }
+    }
+    return ok(false);
+}
+
+# Takes the good pieces of a copy of the file; whether every piece was good.
+fn offer_from(c: state.Core, path: str) -> bool uses file.read {
+    var good = true;
+    for i in 0..c.n {
+        if not core.offer(c, i, value_or(read_piece(c, path, i), bytes.from_text(""))) {
+            set good = false;
+        }
+    }
+    return good;
+}
+
+fn read_piece(c: state.Core, path: str, i: int) -> result[bytes] uses file.read {
+    return fs.read_at(path, i * c.piece_size, manifest.piece_len(c.size, c.piece_size, i));
+}
+
+# Puts the pieces together as data/NAME, in place of a damaged one, and drops them.
+@spec("peer/storage")
+export fn assemble(s: Swarm) -> result[void] uses Disk {
+    let whole = store.assembly_path(s.name);
+    try fs.delete_tree(whole);
+    for i in 0..s.c.n {
+        try fs.append_bytes(whole, try fs.read_bytes(store.part_path(s.name, i)));
+    }
+    try fs.replace_file(whole, store.file_path(s.name));
+    try fs.delete_tree(store.parts_dir(s.name));
+    set s.assembled = true;
+    set s.next_announce = 0;
+    return ok();
+}
+
+# Stores a checked piece until the file is whole.
+@spec("peer/storage")
+export fn save(s: Swarm, i: int, data: bytes) -> result[void] uses Disk {
+    return fs.write_bytes(store.part_path(s.name, i), data);
+}
+
+# A BLOCK frame of block b of piece i from disk, or a BUSY when it cannot be read.
+export fn block_frame(s: Swarm, i: int, b: int) -> bytes uses file.read {
+    let n = state.block_len(s.c, i, b);
+    var data = fs.read_at(store.file_path(s.name), i * s.c.piece_size + b * wire.block_size, n);
+    if not s.assembled {
+        set data = fs.read_at(store.part_path(s.name, i), b * wire.block_size, n);
+    }
+    match data {
+        case ok(d) {
+            let at = bytes.from_uint_be(i, 4) + bytes.from_uint_be(b, 4);
+            return wire.encode(wire.block, at + d);
+        }
+        case err(_) {
+            return wire.block_frame(wire.busy, i, b);
+        }
+    }
+}
+
+fn announce_body(c: state.Core, stopped: bool) -> str {
+    let fields = format(
+        "\"swarm\": \"{}\", \"port\": {}, \"left\": {}",
+        bytes.to_hex(c.id),
+        c.port,
+        store.left(c)
+    );
+    if stopped {
+        return "{" + fields + ", \"stopped\": true}";
+    }
+    return "{" + fields + "}";
+}
+
+fn parse_listing(body: str) -> result[Listing] {
+    return json.from_json(try json.parse_json(body));
+}
+
+# Tells the tracker where we are and what we lack, and takes the peers it lists to dial. After a
+# failure it waits retry_ms, so a tracker that does not answer does not hold every step.
+export fn announce(s: Swarm, now: int) uses Net {
+    match post_announce(s, false) {
+        case ok(found) {
+            set s.answered = true;
+            set s.interval_ms = found.interval_ms;
+            set s.next_announce = now + found.interval_ms;
+            meter.announced(s.meter, "", len(found.peers), s.next_announce);
+            set s.to_dial = found.peers;
+        }
+        case err(e) {
+            set s.answered = false;
+            set s.next_announce = now + retry_ms;
+            meter.announced(s.meter, "tracker: " + e, -1, s.next_announce);
+        }
+    }
+}
+
+# Tells a tracker that answered the last announce that we leave.
+export fn leave(s: Swarm) uses Net {
+    if s.answered {
+        match post_announce(s, true) {
+            case ok(_), err(_) {
+            }
+        }
+    }
+}
+
+fn post_announce(s: Swarm, stopped: bool) -> result[Listing] uses Net {
+    let headers = [new http.Header { name: "Content-Type", value: "application/json" }];
+    let r = try http.send(
+        "POST",
+        s.tracker + "/announce",
+        headers,
+        announce_body(s.c, stopped),
+        2000
+    );
+    return parse_listing(r.body);
+}
