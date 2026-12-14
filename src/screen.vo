@@ -85,7 +85,7 @@ export fn render(
     if core.complete(c) {
         set state = "seeding";
     }
-    let title = " swarm  " + name;
+    let title = " svorm  " + name;
     let gap = max(1, cols - text.display_width(title) - text.display_width(state) - 1);
     var out = [
         paint.paint(
@@ -380,7 +380,7 @@ test "one screen, exactly" {
     meter.announced(m, "", 3, 30000);
     expect(due(m, 5000));
     expect_eq(map(render(m, c, "f.bin", 5000, 20, 72), paint.plain), [
-        " swarm  f.bin                                         downloading 50.0% ",
+        " svorm  f.bin                                         downloading 50.0% ",
         "",
         " File      data/f.bin  64.0 KiB in 4 pieces of 16.0 KiB",
         " Progress  ███████████░░░░░░░░░░░ 50.0%  32.0 KiB of 64.0 KiB",

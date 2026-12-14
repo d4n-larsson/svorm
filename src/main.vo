@@ -7,7 +7,7 @@ import tracker;
 
 const announce_var = "SWARM_ANNOUNCE_MS";
 const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
-const usage = "usage: swarm make NAME [PIECE_SIZE] | swarm tracker | swarm peer NAME";
+const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer NAME";
 
 fn main() -> result[void]
     uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, env(announce_var, timeout_var), serve("0", "18480") {

@@ -1,7 +1,7 @@
-rule swarm {
+rule svorm {
     in  = glob("src/*.vo") + ["src/vo.effects"]
-    out = ["build/swarm"]
-    run = ["vo", "build", "-o", "build/swarm", "src/main.vo"]
+    out = ["build/svorm"]
+    run = ["vo", "build", "-o", "build/svorm", "src/main.vo"]
 }
 
-rule all { in = outputs("swarm") }
+rule all { in = outputs("svorm") }

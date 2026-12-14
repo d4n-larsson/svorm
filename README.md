@@ -1,6 +1,6 @@
-# swarm
+# svorm
 
-Peer-to-peer file sharing in the [vo](https://github.com/d4n-larsson/volang) language, in the style of
+svorm (a swarm with vo in it) is peer-to-peer file sharing in the [vo](https://github.com/d4n-larsson/volang) language, in the style of
 BitTorrent. `make` cuts a file into pieces and writes a swarm file with their SHA-256 hashes. A tracker
 tells peers about each other. Peers download the pieces they lack from several peers at once (rarest
 first), check every piece against its hash, ban peers that send bad data, and keep serving once they
@@ -49,8 +49,8 @@ mkdir -p get/data && cp seed/data/big.iso.swarm get/data/
 With [voke](https://github.com/d4n-larsson/voke):
 
 ```sh
-voke build        # build/swarm, rebuilt only when a source changes
-./build/swarm peer NAME
+voke build        # build/svorm, rebuilt only when a source changes
+./build/svorm peer NAME
 ```
 
 ## Layout
