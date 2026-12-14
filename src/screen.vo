@@ -4,6 +4,7 @@ import core;
 import manifest;
 import meter;
 import paint;
+import state;
 import std.bytes;
 import std.terminal;
 import std.text;
@@ -45,7 +46,8 @@ export fn stop(m: meter.Meter) uses console {
 }
 
 # Draws the screen, at most every 250 ms.
-export fn draw(m: meter.Meter, c: core.Core, name: str, now: int) uses console {
+@spec("screen")
+export fn draw(m: meter.Meter, c: state.Core, name: str, now: int) uses console {
     if due(m, now) {
         write(frame(m, c, name, now, terminal.size()));
     }
@@ -62,7 +64,7 @@ fn due(m: meter.Meter, now: int) -> bool {
 }
 
 # The whole screen as one write: every row from the top, each cleared to its end.
-fn frame(m: meter.Meter, c: core.Core, name: str, now: int, size: result[terminal.Size]) -> str {
+fn frame(m: meter.Meter, c: state.Core, name: str, now: int, size: result[terminal.Size]) -> str {
     let z = value_or(size, new terminal.Size { rows: 24, columns: 80 });
     let out = new list[str];
     for i, line in render(m, c, name, now, z.rows, z.columns) {
@@ -72,27 +74,28 @@ fn frame(m: meter.Meter, c: core.Core, name: str, now: int, size: result[termina
 }
 
 # The screen's lines, each at most cols columns.
+@spec("screen")
 export fn render(
     m: meter.Meter,
-    c: core.Core,
+    c: state.Core,
     name: str,
     now: int,
     rows: int,
     cols: int
 ) -> list[str] {
     let left = c.size - store.lacking(c, c.ours);
-    var state = format("downloading {}", units.percent(left, c.size));
+    var status = format("downloading {}", units.percent(left, c.size));
     if core.complete(c) {
-        set state = "seeding";
+        set status = "seeding";
     }
     let title = " svorm  " + name;
-    let gap = max(1, cols - text.display_width(title) - text.display_width(state) - 1);
+    let gap = max(1, cols - text.display_width(title) - text.display_width(status) - 1);
     var out = [
         paint.paint(
             [
                 new paint.Span {
                     style: title_style,
-                    text: title + text.repeat(" ", gap) + state + " "
+                    text: title + text.repeat(" ", gap) + status + " "
                 }
             ],
             cols
@@ -219,7 +222,7 @@ fn row(label: str, spans: list[paint.Span], cols: int) -> str {
 }
 
 # One cell per run of pieces, up to `lines` lines of `width`: █ all ours, ▓ some ours or asked for, ░ none.
-fn piece_map(c: core.Core, width: int, lines: int) -> list[str] {
+fn piece_map(c: state.Core, width: int, lines: int) -> list[str] {
     let cells = min(c.n, width * lines);
     let out = new list[str];
     var line = "";
@@ -251,7 +254,7 @@ fn piece_map(c: core.Core, width: int, lines: int) -> list[str] {
     return out;
 }
 
-fn peer_rows(m: meter.Meter, c: core.Core, cols: int) -> list[str] {
+fn peer_rows(m: meter.Meter, c: state.Core, cols: int) -> list[str] {
     let open = len(filter(c.links, fn(l) => l.stage == 2));
     let heading = format(" Peers  {} connected, {} banned", open, len(c.banned));
     let out = [paint.paint([new paint.Span { style: head_style, text: heading }], cols)];
@@ -303,19 +306,20 @@ fn bar(done: int, total: int, width: int) -> str {
     return text.repeat("█", full) + text.repeat("░", width - full);
 }
 
-fn sample_core() -> core.Core {
+fn sample_core() -> state.Core {
     let xs = new list[int];
     for i in 0..16384 * 4 {
         push(xs, i % 251);
     }
     let data = bytes.from_ints(xs);
-    let c = core.new_core(manifest.build("f.bin", data, 16384), 41007, 1500);
+    let c = state.new_core(manifest.build("f.bin", data, 16384), 41007, 1500);
     set c.ours[0] = true;
     set c.ours[1] = true;
     let _ = core.open_link(c, 1, 41012);
     return c;
 }
 
+@spec("screen")
 test "the screen fills the terminal, never wider, and shows progress, speeds and peers" {
     let c = sample_core();
     let m = meter.new_meter(0);
@@ -363,12 +367,13 @@ test "the screen fills the terminal, never wider, and shows progress, speeds and
     ));
 }
 
+@spec("screen")
 test "one screen, exactly" {
     let c = sample_core();
     let l = c.links[0];
     set l.stage = 2;
     set l.owned = [true, true, true, false];
-    push(l.asked, new core.Req { piece: 2, sent: 0 });
+    push(l.asked, new state.Req { piece: 2, sent: 0 });
     set c.pending[2] = true;
     let _ = core.open_link(c, 2, 0);
     set c.banned[7001] = true;

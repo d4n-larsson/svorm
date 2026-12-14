@@ -2,6 +2,7 @@ import core;
 import manifest;
 import meter;
 import screen;
+import state;
 import std.bytes;
 import std.fs;
 import std.http;
@@ -31,7 +32,7 @@ record Wire {
 }
 
 record Peer {
-    c: core.Core;
+    c: state.Core;
     name: str;
     tracker: str;
     listener: tcp.Listener;
@@ -56,7 +57,7 @@ record Listing {
 # Runs the peer until SIGTERM or Ctrl-C, then tells the tracker it leaves.
 export fn run(st: Settings) -> result[void] uses console, clock, random, Disk, Net {
     let l = try map_err(tcp.listen("0"), tcp.tcp_error_text);
-    let c = core.new_core(st.m, l.port, st.timeout_ms);
+    let c = state.new_core(st.m, l.port, st.timeout_ms);
     let p = new Peer {
         c: c,
         name: st.m.name,
@@ -93,7 +94,7 @@ fn serve(p: Peer) -> result[void] uses console, clock, random, Disk, Net {
 
 # Takes the pieces already on disk; whether data/NAME is the complete file. When it is not, its good
 # pieces are copied beside the others, which is where pieces are served from until the file is whole.
-fn load(c: core.Core, name: str) -> result[bool] uses Disk {
+fn load(c: state.Core, name: str) -> result[bool] uses Disk {
     let path = store.file_path(name);
     if offer_from(c, path) and try fs.info(path) == fs.Info.file(c.size) {
         try fs.delete_tree(store.parts_dir(name));
@@ -116,7 +117,7 @@ fn load(c: core.Core, name: str) -> result[bool] uses Disk {
 }
 
 # Takes the good pieces of a copy of the file; whether every piece was good.
-fn offer_from(c: core.Core, path: str) -> bool uses file.read {
+fn offer_from(c: state.Core, path: str) -> bool uses file.read {
     var good = true;
     for i in 0..c.n {
         if not core.offer(c, i, value_or(read_piece(c, path, i), bytes.from_text(""))) {
@@ -126,11 +127,12 @@ fn offer_from(c: core.Core, path: str) -> bool uses file.read {
     return good;
 }
 
-fn read_piece(c: core.Core, path: str, i: int) -> result[bytes] uses file.read {
+fn read_piece(c: state.Core, path: str, i: int) -> result[bytes] uses file.read {
     return fs.read_at(path, i * c.piece_size, manifest.piece_len(c.size, c.piece_size, i));
 }
 
 # Puts the pieces together as data/NAME, in place of a damaged one, and drops them.
+@spec("peer/storage")
 fn assemble(p: Peer) -> result[void] uses Disk {
     let whole = store.assembly_path(p.name);
     try fs.delete_tree(whole);
@@ -260,7 +262,8 @@ fn wait_or_close(e: tcp.TcpError) -> str {
 }
 
 # Does what the protocol asked, in order: a piece is on disk before the HAVEs after it are sent.
-fn perform(p: Peer, outs: list[core.Out]) -> result[void] uses Disk, Net {
+@spec("peer/storage")
+fn perform(p: Peer, outs: list[state.Out]) -> result[void] uses Disk, Net {
     for o in outs {
         match o {
             case save(s) {
@@ -269,7 +272,7 @@ fn perform(p: Peer, outs: list[core.Out]) -> result[void] uses Disk, Net {
             case upload(u) {
                 let frame = piece_frame(p, u.piece);
                 meter.sent(p.meter, u.link, len(frame) - 9);
-                act(p, core.Out.send { link: u.link, data: frame });
+                act(p, state.Out.send { link: u.link, data: frame });
             }
             case send(_), close(_) {
                 act(p, o);
@@ -279,7 +282,7 @@ fn perform(p: Peer, outs: list[core.Out]) -> result[void] uses Disk, Net {
     return ok();
 }
 
-fn act(p: Peer, o: core.Out) uses Net {
+fn act(p: Peer, o: state.Out) uses Net {
     match o {
         case send(s) {
             if has(p.wires, s.link) {
@@ -308,7 +311,7 @@ fn close_link(p: Peer, id: int) {
     }
 }
 
-fn announce_body(c: core.Core, stopped: bool) -> str {
+fn announce_body(c: state.Core, stopped: bool) -> str {
     let fields = format(
         "\"swarm\": \"{}\", \"port\": {}, \"left\": {}",
         bytes.to_hex(c.id),

@@ -42,6 +42,7 @@ export fn plain(line: str) -> str {
     return out;
 }
 
+@spec("screen")
 test "spans are cut at the width, wide characters whole" {
     let line = paint(
         [new Span { style: "1", text: "ab" }, new Span { style: "2", text: "語cd" }],

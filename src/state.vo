@@ -1,0 +1,81 @@
+# The peer protocol's state: the swarm, our pieces, the links and their requests, and the actions
+# the rules in core.vo ask for.
+import manifest;
+import std.bytes;
+
+# A request waiting for its answer.
+export record Req {
+    piece: int;
+    sent: int;
+}
+
+# One connection, as the protocol sees it.
+export record Link {
+    id: int;
+    # The peer's listening port: the one dialed, or the one in its HELLO; 0 while unknown.
+    port: int;
+    # 0: waiting for the HELLO, 1: for the BITFIELD, 2: open.
+    stage: int;
+    owned: list[bool];
+    asked: list[Req];
+    # Piece -> the time until which it is not requested on this link again (after a BUSY).
+    blocked: map[int, int];
+}
+
+# What the connections must do: send bytes, close, send a piece we have (read from disk), or store a
+# checked piece before anything after it.
+export variant Out {
+    send {
+        link: int;
+        data: bytes;
+    }
+    close(int);
+    upload {
+        link: int;
+        piece: int;
+    }
+    save {
+        piece: int;
+        data: bytes;
+    }
+}
+
+# A peer's state: the swarm, our pieces, the links, the bans.
+export record Core {
+    n: int;
+    size: int;
+    piece_size: int;
+    hashes: list[bytes];
+    id: bytes;
+    port: int;
+    timeout_ms: int;
+    ours: list[bool];
+    links: list[Link];
+    banned: map[int, bool];
+    pending: list[bool];
+}
+
+export fn falses(n: int) -> list[bool] {
+    let xs = new list[bool];
+    for _ in 0..n {
+        push(xs, false);
+    }
+    return xs;
+}
+
+export fn new_core(m: manifest.Manifest, port: int, timeout_ms: int) -> Core {
+    let n = len(m.pieces);
+    return new Core {
+        n: n,
+        size: m.size,
+        piece_size: m.piece_size,
+        hashes: manifest.raw_hashes(m),
+        id: value_or(bytes.from_hex(m.id), bytes.from_text("")),
+        port: port,
+        timeout_ms: timeout_ms,
+        ours: falses(n),
+        links: [],
+        banned: new map[int, bool],
+        pending: falses(n)
+    };
+}

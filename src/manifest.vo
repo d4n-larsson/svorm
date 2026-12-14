@@ -17,6 +17,7 @@ export record Manifest {
 }
 
 # Whether name is 1 to 64 of A-Z a-z 0-9 . _ - and does not start with a dot.
+@spec("files/names")
 export fn valid_name(name: str) -> bool {
     if len(name) < 1 or len(name) > 64 or byte_at(name, 0) == 46 {
         return false;
@@ -31,6 +32,7 @@ export fn valid_name(name: str) -> bool {
 }
 
 # Whether n is a power of two from 16384 to 1048576.
+@spec("files/piece-size")
 export fn valid_piece_size(n: int) -> bool {
     var p = 16384;
     while p <= 1048576 {
@@ -69,6 +71,7 @@ export fn concat_all(parts: list[bytes]) -> bytes {
 }
 
 # The manifest of a file's content.
+@spec("files/swarm-file")
 export fn build(name: str, data: bytes, piece_size: int) -> Manifest {
     let hashes = new list[bytes];
     let n = piece_count(len(data), piece_size);
@@ -84,6 +87,7 @@ export fn build(name: str, data: bytes, piece_size: int) -> Manifest {
 }
 
 # The manifest of a file of size bytes whose pieces have these hashes.
+@spec("files/swarm-file")
 export fn from_hashes(name: str, size: int, piece_size: int, hashes: list[bytes]) -> Manifest {
     return new Manifest {
         name: name,
@@ -112,6 +116,7 @@ fn is_hash(s: str) -> bool {
 }
 
 # The port of a tracker URL `http://127.0.0.1:PORT`.
+@spec("files/checked")
 export fn tracker_port(url: str) -> result[int] {
     let prefix = "http://127.0.0.1:";
     if len(url) <= len(prefix) or slice(url, 0, len(prefix)) != prefix {
@@ -133,6 +138,7 @@ export fn raw_hashes(m: Manifest) -> list[bytes] {
 }
 
 # Parses and checks the swarm file text for name.
+@spec("files/checked")
 export fn parse(name: str, source: str) -> result[Manifest] {
     let doc = try map_err(json.parse_json(source), fn(e) => "swarm file is not JSON");
     let m: Manifest = try map_err(json.from_json(doc), fn(e) => "swarm file: " + e);
@@ -163,6 +169,7 @@ fn sample(n: int) -> bytes {
     return bytes.from_ints(xs);
 }
 
+@spec("files", "files/swarm-file")
 test "the swarm file of a small file with a short last piece" {
     let data = sample(16384 * 2 + 100);
     let m = build("s.bin", data, 16384);
@@ -180,6 +187,7 @@ test "the swarm file of a small file with a short last piece" {
     expect_eq(parse("s.bin", encode(m)), ok(m));
 }
 
+@spec("files/checked")
 test "a swarm file must match its name, size and id" {
     let m = build("s.bin", sample(40000), 16384);
     expect(parse("t.bin", encode(m)) != ok(m));
@@ -199,6 +207,7 @@ test "a swarm file must match its name, size and id" {
     expect(parse("s.bin", encode(empty)) != ok(empty));
 }
 
+@spec("files/names", "files/piece-size")
 test "names and piece sizes" {
     expect(valid_name("a.bin"));
     expect(valid_name("A-z_0.9"));
@@ -219,6 +228,7 @@ test "names and piece sizes" {
     expect_eq(piece_count(16385, 16384), 2);
 }
 
+@spec("files/checked")
 test "piece hashes and tracker URLs" {
     expect(is_hash(text.repeat("0a", 32)));
     expect(not is_hash(text.repeat("0a", 31)));

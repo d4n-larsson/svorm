@@ -4,12 +4,10 @@ core.vo:ban pure
 core.vo:close pure
 core.vo:complete pure
 core.vo:drop pure
-core.vo:falses pure
 core.vo:find_link pure
 core.vo:fits pure
 core.vo:hello_from pure
 core.vo:known pure
-core.vo:new_core pure
 core.vo:offer pure
 core.vo:on_frame pure
 core.vo:on_hello pure
@@ -107,6 +105,8 @@ screen.vo:stop uses console
 screen.vo:test "one screen, exactly" pure
 screen.vo:test "the screen fills the terminal, never wider, and shows progress, speeds and peers" pure
 screen.vo:tracker_spans pure
+state.vo:falses pure
+state.vo:new_core pure
 store.vo:assembly_path pure
 store.vo:file_path pure
 store.vo:lacking pure

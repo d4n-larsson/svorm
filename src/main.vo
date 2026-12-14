@@ -9,6 +9,7 @@ const announce_var = "SWARM_ANNOUNCE_MS";
 const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
 const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer NAME";
 
+@spec("cli")
 fn main() -> result[void]
     uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, env(announce_var, timeout_var), serve("0", "18480") {
     let a = args();
@@ -35,6 +36,7 @@ fn main() -> result[void]
 }
 
 # Whether the arguments are a command with the right number of arguments.
+@spec("cli/usage")
 fn usage_ok(a: list[str]) -> bool {
     if len(a) == 0 {
         return false;
@@ -63,6 +65,7 @@ fn piece_size_arg(a: list[str]) -> str {
 }
 
 # A setting from the environment: its default when unset, else a positive integer.
+@spec("cli/settings")
 fn setting(name: str, value: result[str], default: int) -> result[int] {
     match value {
         case ok(text) {
@@ -98,6 +101,7 @@ fn checked_piece_size(text: str) -> result[int] {
     return ok(n);
 }
 
+@spec("files/swarm-file")
 fn make(name_arg: str, size_arg: str) -> result[void] uses console, file.read, file.write {
     let name = try checked_name(name_arg);
     let piece_size = try checked_piece_size(size_arg);
@@ -135,6 +139,7 @@ fn file_size(path: str) -> result[int] uses file.read {
     }
 }
 
+@spec("cli", "cli/settings", "cli/usage", "files/piece-size")
 test "commands, settings and piece sizes" {
     expect(usage_ok(["make", "a.bin"]));
     expect(usage_ok(["make", "a.bin", "16384"]));

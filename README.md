@@ -6,7 +6,8 @@ tells peers about each other. Peers download the pieces they lack from several p
 first), check every piece against its hash, ban peers that send bad data, and keep serving once they
 have the whole file.
 
-The full behaviour, wire protocol included, is in [docs/SPEC.md](docs/SPEC.md).
+What it must do, wire protocol included, is in [src/vo.spec](src/vo.spec): one requirement per line,
+each proven by the tests that name it.
 
 ## Usage
 
@@ -61,10 +62,11 @@ voke build        # build/svorm, rebuilt only when a source changes
 | `src/manifest.vo` | swarm files: build, encode, parse and check |
 | `src/wire.vo` | frames and BITFIELDs |
 | `src/rarest.vo` | rarest-first piece choice |
-| `src/core.vo` | the peer protocol as pure state: frames in, actions out |
+| `src/core.vo` | the peer protocol's rules, pure: frames in, actions out |
 | `src/peer.vo` | the peer's TCP loop, disk and tracker announces |
 | `src/screen.vo` | the peer's live screen (drawn only on a terminal) |
 | `src/meter.vo` | bytes moved, speeds and the tracker's last answer, for the screen |
+| `src/state.vo` | the protocol's state: links, requests and the actions asked for |
 | `src/paint.vo`, `src/units.vo` | colored text cut to a width; sizes, times and percentages |
 | `src/store.vo` | where pieces live on disk |
 | `src/tracker.vo` | the tracker's HTTP routes |
@@ -75,5 +77,5 @@ voke build        # build/svorm, rebuilt only when a source changes
 vo check src/main.vo                       # no errors, no warnings
 vo fmt --check src
 vo test src/main.vo                        # add --mutate for mutation testing
-VO=$(which vo) python3 docs/acceptance/check.py
+vo spec status src/main.vo                 # every requirement in src/vo.spec, and the tests proving it
 ```

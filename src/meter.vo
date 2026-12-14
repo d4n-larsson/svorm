@@ -72,6 +72,7 @@ export fn measure(m: Meter, now: int) {
     set m.rate_up = m.up;
 }
 
+@spec("screen")
 test "speeds: every second, or at once while nothing moved" {
     let m = new_meter(0);
     measure(m, 0);

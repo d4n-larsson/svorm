@@ -14,6 +14,7 @@ export record Frame {
 }
 
 # The frame on the wire: a 4-byte big-endian length, the kind, the payload.
+@spec("wire/frames")
 export fn encode(kind: int, payload: bytes) -> bytes {
     return bytes.from_uint_be(1 + len(payload), 4) + bytes.from_ints([kind]) + payload;
 }
@@ -23,6 +24,7 @@ export fn index_frame(kind: int, i: int) -> bytes {
 }
 
 # The first frame in buf, if it is all there.
+@spec("wire/frames")
 export fn decode(buf: bytes) -> result[Frame] {
     if len(buf) < 4 {
         return err("short");
@@ -38,6 +40,7 @@ export fn decode(buf: bytes) -> result[Frame] {
 }
 
 # Whether a frame length from the wire is allowed.
+@spec("wire/frames")
 export fn valid_length(n: int, piece_size: int) -> bool {
     return n >= 1 and n <= 5 + piece_size;
 }
@@ -51,6 +54,7 @@ fn pow2(k: int) -> int {
 }
 
 # The BITFIELD payload of a set of pieces: bit 0x80 >> (i % 8) of byte i / 8.
+@spec("wire/bitfield")
 export fn to_bits(owned: list[bool]) -> bytes {
     let out = new list[int];
     for _ in 0..(len(owned) + 7) / 8 {
@@ -65,6 +69,7 @@ export fn to_bits(owned: list[bool]) -> bytes {
 }
 
 # The pieces of a BITFIELD payload for n pieces.
+@spec("wire/bitfield")
 export fn from_bits(b: bytes, n: int) -> list[bool] {
     let out = new list[bool];
     for i in 0..n {
@@ -74,6 +79,7 @@ export fn from_bits(b: bytes, n: int) -> list[bool] {
 }
 
 # The right payload length of a kind for n pieces, -1 for any (PIECE: at least 4), -2 for an unknown kind.
+@spec("wire/frames")
 export fn payload_len(kind: int, n: int) -> int {
     match kind {
         case 0 {
@@ -94,6 +100,7 @@ export fn payload_len(kind: int, n: int) -> int {
     }
 }
 
+@spec("wire", "wire/frames")
 prop "a frame encodes and decodes back, and a frame cut short does not" (
     kind: int,
     payload: list[int],
@@ -108,6 +115,7 @@ prop "a frame encodes and decodes back, and a frame cut short does not" (
     expect_eq(decode(short), err("short"));
 }
 
+@spec("wire/bitfield")
 prop "a set of pieces to a BITFIELD and back is the same set, the spare bits 0" (
     owned: list[bool]
 ) {
@@ -120,6 +128,7 @@ prop "a set of pieces to a BITFIELD and back is the same set, the spare bits 0" 
     }
 }
 
+@spec("wire", "wire/bitfield", "wire/frames")
 test "bit order and frame lengths" {
     expect_eq(
         bytes.to_ints(to_bits([

@@ -1,5 +1,5 @@
-import core;
 import manifest;
+import state;
 
 # Where a swarm's file lives: data/NAME, only ever complete.
 export fn file_path(name: str) -> str {
@@ -11,6 +11,7 @@ export fn parts_dir(name: str) -> str {
     return "data/." + name + ".parts/";
 }
 
+@spec("peer/storage")
 export fn part_path(name: str, i: int) -> str {
     return parts_dir(name) + str(i);
 }
@@ -21,12 +22,13 @@ export fn assembly_path(name: str) -> str {
 }
 
 # The bytes we still lack.
-export fn left(c: core.Core) -> int {
+@spec("peer/left")
+export fn left(c: state.Core) -> int {
     return lacking(c, c.ours);
 }
 
 # The bytes of the pieces not set in owned.
-export fn lacking(c: core.Core, owned: list[bool]) -> int {
+export fn lacking(c: state.Core, owned: list[bool]) -> int {
     var total = 0;
     for i in 0..c.n {
         if not owned[i] {
@@ -36,6 +38,7 @@ export fn lacking(c: core.Core, owned: list[bool]) -> int {
     return total;
 }
 
+@spec("peer/left", "peer/storage")
 test "the bytes left count the short last piece; pieces live beside the file" {
     let m = new manifest.Manifest {
         name: "f.bin",
@@ -45,7 +48,7 @@ test "the bytes left count the short last piece; pieces live beside the file" {
         tracker: manifest.tracker_url,
         id: ""
     };
-    let c = core.new_core(m, 5000, 1500);
+    let c = state.new_core(m, 5000, 1500);
     expect_eq(left(c), 16384 * 3 + 7);
     set c.ours[3] = true;
     expect_eq(left(c), 16384 * 3);

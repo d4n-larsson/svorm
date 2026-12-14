@@ -79,6 +79,7 @@ fn int_member(fields: map[str, json.Json], key: str) -> result[int] {
 }
 
 # The announce in a body, or the reason it is a 400.
+@spec("tracker/invalid")
 fn read_announce(body: str) -> result[Announce] {
     let doc = try map_err(json.parse_json(body), fn(e) => "not JSON");
     let fields = try map_err(json.as_object(doc), fn(e) => "not a JSON object");
@@ -102,6 +103,7 @@ fn read_announce(body: str) -> result[Announce] {
 }
 
 # Why an announce is a 422, or "".
+@spec("tracker/invalid")
 fn unfit(a: Announce) -> str {
     if not is_hex_id(a.swarm) {
         return "swarm is not 64 lowercase hex digits";
@@ -116,6 +118,7 @@ fn unfit(a: Announce) -> str {
 }
 
 # The swarm's peers, forgetting those silent for 3 intervals.
+@spec("tracker/expiry")
 fn peers_of(t: Tracker, id: str, now: int) -> map[int, Seen] {
     if not has(t.swarms, id) {
         set t.swarms[id] = new map[int, Seen];
@@ -135,6 +138,7 @@ fn listing(peers: map[int, Seen], except: int) -> list[PeerInfo] {
     return map(ports, fn(p) => new PeerInfo { port: p, left: peers[p].left });
 }
 
+@spec("tracker/announce")
 fn announce(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response]
     uses clock {
     match read_announce(req.body) {
@@ -164,6 +168,7 @@ fn announce(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.R
     }
 }
 
+@spec("tracker/swarms")
 fn swarm(t: Tracker, req: http.Request, vars: map[str, str]) -> result[http.Response] uses clock {
     let id = vars["id"];
     if not has(t.swarms, id) {
@@ -188,6 +193,7 @@ fn entry(port: int, left: int) -> str {
     return format("{{\"swarm\": \"{}\", \"port\": {}, \"left\": {}}}", sid, port, left);
 }
 
+@spec("tracker/invalid", "tracker/swarms")
 test "the tracker answers 400 to a malformed announce and 422 to bad values" uses clock {
     let t = new_tracker(500);
     for body in [
@@ -225,6 +231,7 @@ test "the tracker answers 400 to a malformed announce and 422 to bad values" use
     expect_eq(call(t, "GET", "/health/live", "").status, 200);
 }
 
+@spec("tracker", "tracker/announce", "tracker/expiry", "tracker/swarms")
 test "the tracker lists the other peers of a swarm by port and forgets the silent" uses clock {
     let t = new_tracker(500);
     let first = call(t, "POST", "/announce", entry(18482, 100));

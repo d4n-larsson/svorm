@@ -1,6 +1,7 @@
 # The next piece to request from a peer that has `theirs`: one we lack (`ours` false), not asked for
 # elsewhere (`asked` false), and held by the fewest connected peers (`counts`); among equals the one
 # `r` selects. -1 when there is none.
+@spec("peer/rarest")
 export fn pick(
     ours: list[bool],
     theirs: list[bool],
@@ -50,6 +51,7 @@ record Case {
     count: int;
 }
 
+@spec("peer/rarest")
 prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" (
     cases: list[Case],
     r: int
@@ -73,6 +75,7 @@ prop "rarest first picks a piece the peer has, we lack, nobody was asked for, an
     }
 }
 
+@spec("peer", "peer/rarest")
 test "rarest first prefers the pieces fewest peers have, at random among them" {
     let ours = [false, false, false, false, true];
     let theirs = [true, true, true, true, true];

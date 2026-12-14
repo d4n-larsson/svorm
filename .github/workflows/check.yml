@@ -38,5 +38,5 @@ jobs:
       - name: vo test
         run: vo test src/main.vo
 
-      - name: Acceptance check
-        run: VO=vo python3 docs/acceptance/check.py
+      - name: vo spec status
+        run: vo spec status src/main.vo
