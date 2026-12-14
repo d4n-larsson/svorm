@@ -1,0 +1,52 @@
+# Byte counts and times as people write them.
+
+# done of total as a percentage with one decimal.
+export fn percent(done: int, total: int) -> str {
+    return format("{:.1f}%", float(done) * 100.0 / float(max(1, total)));
+}
+
+# A byte count in B, KiB, MiB or GiB.
+export fn human(n: int) -> str {
+    if n < 1024 {
+        return format("{} B", n);
+    }
+    let units = ["KiB", "MiB", "GiB", "TiB"];
+    var v = float(n) / 1024.0;
+    var u = 0;
+    while v >= 1024.0 and u < len(units) - 1 {
+        set v = v / 1024.0;
+        set u = u + 1;
+    }
+    return format("{:.1f} {}", v, units[u]);
+}
+
+export fn duration(ms: int) -> str {
+    let s = ms / 1000;
+    if s < 60 {
+        return format("{}s", s);
+    }
+    if s < 3600 {
+        return format("{}m {}s", s / 60, s % 60);
+    }
+    return format("{}h {}m", s / 3600, s / 60 % 60);
+}
+
+test "sizes and times read as people write them" {
+    expect_eq(percent(1, 3), "33.3%");
+    expect_eq(percent(0, 0), "0.0%");
+    expect_eq(percent(1, 1), "100.0%");
+    expect_eq(human(512), "512 B");
+    expect_eq(human(1023), "1023 B");
+    expect_eq(human(1024), "1.0 KiB");
+    expect_eq(human(1048576), "1.0 MiB");
+    expect_eq(human(1024 * 1099511627776), "1024.0 TiB");
+    expect_eq(human(1536), "1.5 KiB");
+    expect_eq(human(262144), "256.0 KiB");
+    expect_eq(human(3 * 1073741824), "3.0 GiB");
+    expect_eq(duration(59999), "59s");
+    expect_eq(duration(60000), "1m 0s");
+    expect_eq(duration(3599999), "59m 59s");
+    expect_eq(duration(3600000), "1h 0m");
+    expect_eq(duration(192000), "3m 12s");
+    expect_eq(duration(3720000), "1h 2m");
+}

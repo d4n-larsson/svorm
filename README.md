@@ -18,6 +18,12 @@ vo run src/main.vo -- tracker                  # HTTP tracker on 127.0.0.1:18480
 vo run src/main.vo -- peer NAME                # share data/NAME using data/NAME.swarm
 ```
 
+When standard output is a terminal, `peer` shows a live screen: the file and its progress, a map of
+the pieces (█ ours, ▓ partly ours or requested, ░ missing), download and upload speeds, the
+tracker's last answer, and each connection with how much of the file it has and what moved over it.
+Ctrl-C stops the peer and gives the terminal back. With output going to a file or a pipe it prints
+nothing, as before.
+
 `PIECE_SIZE` is a power of two from 16384 to 1048576 (default 262144). Two settings come from the
 environment:
 
@@ -55,6 +61,9 @@ voke build        # build/swarm, rebuilt only when a source changes
 | `src/rarest.vo` | rarest-first piece choice |
 | `src/core.vo` | the peer protocol as pure state: frames in, actions out |
 | `src/peer.vo` | the peer's TCP loop, disk and tracker announces |
+| `src/screen.vo` | the peer's live screen (drawn only on a terminal) |
+| `src/meter.vo` | bytes moved, speeds and the tracker's last answer, for the screen |
+| `src/paint.vo`, `src/units.vo` | colored text cut to a width; sizes, times and percentages |
 | `src/store.vo` | where pieces live on disk |
 | `src/tracker.vo` | the tracker's HTTP routes |
 

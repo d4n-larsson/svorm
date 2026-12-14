@@ -1,5 +1,7 @@
 import core;
 import manifest;
+import meter;
+import screen;
 import std.bytes;
 import std.fs;
 import std.http;
@@ -38,6 +40,7 @@ record Peer {
     next_announce: int;
     interval_ms: int;
     assembled: bool;
+    meter: meter.Meter;
 }
 
 record Entry {
@@ -50,8 +53,8 @@ record Listing {
     peers: list[Entry];
 }
 
-# Runs the peer until SIGTERM, then tells the tracker it leaves.
-export fn run(st: Settings) -> result[void] uses clock, random, Disk, Net {
+# Runs the peer until SIGTERM or Ctrl-C, then tells the tracker it leaves.
+export fn run(st: Settings) -> result[void] uses console, clock, random, Disk, Net {
     let l = try map_err(tcp.listen("0"), tcp.tcp_error_text);
     let c = core.new_core(st.m, l.port, st.timeout_ms);
     let p = new Peer {
@@ -63,10 +66,19 @@ export fn run(st: Settings) -> result[void] uses clock, random, Disk, Net {
         next_id: 1,
         next_announce: 0,
         interval_ms: 1000,
-        assembled: try load(c, st.m.name)
+        assembled: try load(c, st.m.name),
+        meter: meter.new_meter(now_ms())
     };
+    screen.start(p.meter);
+    let r = serve(p);
+    screen.stop(p.meter);
+    return r;
+}
+
+fn serve(p: Peer) -> result[void] uses console, clock, random, Disk, Net {
     while not http.stopping() {
         try step(p);
+        screen.draw(p.meter, p.c, p.name, now_ms());
     }
     match post_announce(p, true) {
         case ok(_), err(_) {
@@ -75,7 +87,7 @@ export fn run(st: Settings) -> result[void] uses clock, random, Disk, Net {
     for id in keys(p.wires) {
         close_link(p, id);
     }
-    tcp.close_listener(l);
+    tcp.close_listener(p.listener);
     return ok();
 }
 
@@ -195,6 +207,9 @@ fn poll(p: Peer, id: int) -> result[void] uses clock, Disk, Net {
         }
         match next_frame(p.wires[id], p.c.piece_size) {
             case ok(f) {
+                if f.kind == wire.piece {
+                    meter.got(p.meter, id, len(f.payload) - 4);
+                }
                 try perform(p, core.on_frame(p.c, id, f.kind, f.payload, now_ms()));
             }
             case err(e) {
@@ -252,7 +267,9 @@ fn perform(p: Peer, outs: list[core.Out]) -> result[void] uses Disk, Net {
                 try fs.write_bytes(store.part_path(p.name, s.piece), s.data);
             }
             case upload(u) {
-                act(p, core.Out.send { link: u.link, data: piece_frame(p, u.piece) });
+                let frame = piece_frame(p, u.piece);
+                meter.sent(p.meter, u.link, len(frame) - 9);
+                act(p, core.Out.send { link: u.link, data: frame });
             }
             case send(_), close(_) {
                 act(p, o);
@@ -315,13 +332,15 @@ fn announce(p: Peer) uses clock, Net {
         case ok(found) {
             set p.interval_ms = found.interval_ms;
             set p.next_announce = now_ms() + found.interval_ms;
+            meter.announced(p.meter, "", len(found.peers), p.next_announce);
             for e in found.peers {
                 if not core.known(p.c, e.port) and len(p.c.links) < core.max_links {
                     dial(p, e.port);
                 }
             }
         }
-        case err(_) {
+        case err(e) {
+            meter.announced(p.meter, "tracker: " + e, -1, p.next_announce);
         }
     }
 }

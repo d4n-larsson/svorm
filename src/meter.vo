@@ -1,0 +1,96 @@
+const rate_ms = 1000;
+
+# What the screen shows that the protocol does not keep: bytes moved, speeds, the tracker's last answer.
+export record Meter {
+    on: bool;
+    started: int;
+    drawn_at: int;
+    down: int;
+    up: int;
+    down_by: map[int, int];
+    up_by: map[int, int];
+    rate_at: int;
+    rate_down: int;
+    rate_up: int;
+    down_per_s: int;
+    up_per_s: int;
+    tracker_error: str;
+    swarm_peers: int;
+    next_announce: int;
+}
+
+export fn new_meter(now: int) -> Meter {
+    return new Meter {
+        on: false,
+        started: now,
+        drawn_at: 0,
+        down: 0,
+        up: 0,
+        down_by: new map[int, int],
+        up_by: new map[int, int],
+        rate_at: now,
+        rate_down: 0,
+        rate_up: 0,
+        down_per_s: 0,
+        up_per_s: 0,
+        tracker_error: "",
+        swarm_peers: -1,
+        next_announce: 0
+    };
+}
+
+export fn got(m: Meter, link: int, n: int) {
+    set m.down = m.down + n;
+    set m.down_by[link] = get_or(m.down_by, link, 0) + n;
+}
+
+export fn sent(m: Meter, link: int, n: int) {
+    set m.up = m.up + n;
+    set m.up_by[link] = get_or(m.up_by, link, 0) + n;
+}
+
+# The tracker's answer: how many other peers it listed, or why it failed.
+export fn announced(m: Meter, error: str, peers: int, next: int) {
+    set m.tracker_error = error;
+    if error == "" {
+        set m.swarm_peers = peers;
+    }
+    set m.next_announce = next;
+}
+
+# The speeds over the last second or more.
+# While nothing moves it measures at every call, so a transfer that starts shows at once.
+export fn measure(m: Meter, now: int) {
+    let span = now - m.rate_at;
+    if span <= 0 or (span < rate_ms and m.down_per_s + m.up_per_s > 0) {
+        return;
+    }
+    set m.down_per_s = (m.down - m.rate_down) * 1000 / span;
+    set m.up_per_s = (m.up - m.rate_up) * 1000 / span;
+    set m.rate_at = now;
+    set m.rate_down = m.down;
+    set m.rate_up = m.up;
+}
+
+test "speeds: every second, or at once while nothing moved" {
+    let m = new_meter(0);
+    measure(m, 0);
+    expect_eq(m.down_per_s, 0);
+    got(m, 1, 300);
+    sent(m, 2, 100);
+    sent(m, 2, 100);
+    expect_eq([m.down, m.up, m.down_by[1], m.up_by[2]], [300, 200, 300, 200]);
+    measure(m, 100);
+    expect_eq([m.down_per_s, m.up_per_s], [3000, 2000]);
+    got(m, 1, 500);
+    measure(m, 1099);
+    expect_eq([m.down_per_s, m.up_per_s], [3000, 2000]);
+    measure(m, 1100);
+    expect_eq([m.down_per_s, m.up_per_s], [500, 0]);
+    measure(m, 1100);
+    expect_eq(m.rate_at, 1100);
+    announced(m, "tracker: refused", 9, 5000);
+    expect_eq([m.swarm_peers, m.next_announce], [-1, 5000]);
+    announced(m, "", 0, 6000);
+    expect_eq(m.swarm_peers, 0);
+}

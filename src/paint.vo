@@ -1,0 +1,54 @@
+# Lines of text in terminal colors, cut to a width.
+import std.text;
+
+export const esc = "\u{1b}[";
+
+export record Span {
+    style: str;
+    text: str;
+}
+
+# The spans in their styles, cut at cols columns.
+export fn paint(spans: list[Span], cols: int) -> str {
+    var room = cols;
+    var out = "";
+    for s in spans {
+        if room <= 0 {
+            break;
+        }
+        var t = s.text;
+        if text.display_width(t) > room {
+            set t = text.truncate(t, room, "");
+        }
+        set room = room - text.display_width(t);
+        set out = out + esc + s.style + "m" + t + esc + "0m";
+    }
+    return out;
+}
+
+# A line without its color codes.
+export fn plain(line: str) -> str {
+    var out = "";
+    var in_code = false;
+    for ch in line {
+        if ch == "\u{1b}" {
+            set in_code = true;
+        } else if in_code {
+            set in_code = ch != "m";
+        } else {
+            set out = out + ch;
+        }
+    }
+    return out;
+}
+
+test "spans are cut at the width, wide characters whole" {
+    let line = paint(
+        [new Span { style: "1", text: "ab" }, new Span { style: "2", text: "語cd" }],
+        4
+    );
+    expect_eq(line, esc + "1mab" + esc + "0m" + esc + "2m語" + esc + "0m");
+    expect_eq(plain(line), "ab語");
+    expect_eq(plain(paint([new Span { style: "1", text: "abc" }], 3)), "abc");
+    expect_eq(paint([new Span { style: "1", text: "abc" }], 0), "");
+}

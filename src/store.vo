@@ -22,9 +22,14 @@ export fn assembly_path(name: str) -> str {
 
 # The bytes we still lack.
 export fn left(c: core.Core) -> int {
+    return lacking(c, c.ours);
+}
+
+# The bytes of the pieces not set in owned.
+export fn lacking(c: core.Core, owned: list[bool]) -> int {
     var total = 0;
     for i in 0..c.n {
-        if not c.ours[i] {
+        if not owned[i] {
             set total = total + manifest.piece_len(c.size, c.piece_size, i);
         }
     }

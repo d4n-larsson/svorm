@@ -15,16 +15,19 @@ core.vo:on_frame pure
 core.vo:on_hello pure
 core.vo:on_indexed pure
 core.vo:open_link pure
+core.vo:opened pure
 core.vo:piece_payload pure
 core.vo:release pure
 core.vo:sample pure
 core.vo:sent_kinds pure
+core.vo:test "a HAVE is requested; a late HELLO, a short PIECE or a stray one closes or bans" pure
 core.vo:test "a getter keeps 4 requests per link, checks pieces, announces them and bans a liar" pure
 core.vo:test "a piece that answers no request bans; a request for a piece we lack closes" pure
 core.vo:test "a seeder answers requests for the pieces it has, and closes on others" pure
 core.vo:test "after a BUSY a piece waits a second on that link; a silent link times out" pure
 core.vo:tick pure
 core.vo:well_formed pure
+core.vo:zero_hello pure
 main.vo:checked_name pure
 main.vo:checked_piece_size pure
 main.vo:main uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_REQUEST_TIMEOUT_MS"), serve("0", "18480")
@@ -45,6 +48,7 @@ manifest.vo:sample pure
 manifest.vo:swarm_id pure
 manifest.vo:test "a swarm file must match its name, size and id" pure
 manifest.vo:test "names and piece sizes" pure
+manifest.vo:test "piece hashes and tracker URLs" pure
 manifest.vo:test "the swarm file of a small file with a short last piece" pure
 manifest.vo:tracker_port pure
 manifest.vo:valid_name pure
@@ -68,7 +72,8 @@ peer.vo:poll uses file.read("data/"), file.write("data/"), file.delete("data/"),
 peer.vo:post_announce uses net("127.0.0.1"), serve("0")
 peer.vo:read_exact uses net("127.0.0.1"), serve("0")
 peer.vo:read_piece uses file.read
-peer.vo:run uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
+peer.vo:run uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
+peer.vo:serve uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
 peer.vo:step uses file.read("data/"), file.write("data/"), file.delete("data/"), net("127.0.0.1"), clock, random, serve("0")
 peer.vo:wait_or_close pure
 peer.vo:write_all uses net("127.0.0.1"), serve("0")
@@ -76,6 +81,25 @@ rarest.vo:holders pure
 rarest.vo:pick pure
 rarest.vo:prop "rarest first picks a piece the peer has, we lack, nobody was asked for, and none rarer" pure
 rarest.vo:test "rarest first prefers the pieces fewest peers have, at random among them" pure
+screen.vo:announced pure
+screen.vo:bar pure
+screen.vo:draw uses console
+screen.vo:duration pure
+screen.vo:got pure
+screen.vo:human pure
+screen.vo:measure pure
+screen.vo:new_meter pure
+screen.vo:owned_left pure
+screen.vo:paint pure
+screen.vo:peer_rows pure
+screen.vo:percent pure
+screen.vo:piece_map pure
+screen.vo:render pure
+screen.vo:row pure
+screen.vo:sent pure
+screen.vo:start uses console
+screen.vo:stop uses console
+screen.vo:tracker_spans pure
 store.vo:assembly_path pure
 store.vo:file_path pure
 store.vo:left pure
