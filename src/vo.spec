@@ -1,8 +1,10 @@
 # What svorm must do, one requirement per line. New behaviour starts here.
 # `vo spec status src/main.vo` runs the tests that name each requirement and says where it stands.
-cli The commands are `make NAME [PIECE_SIZE]`, `tracker`, `peer [NAME...]`, `share NAME` and `follow LINK NAME`. They touch only data/ in the directory they run in, the four settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
+cli The commands are `make NAME [PIECE_SIZE]`, `tracker`, `peer [NAME...]`, `share NAME`, `follow LINK NAME` and `version`. They touch only data/ in the directory they run in, the four settings, the hosts they are told about, the tracker's port 18480 and each peer's port (SWARM_PORT or a free one), both on every network interface. Errors are one line starting `error: ` on stderr, exit status 1.
     uses console, file.read("data/"), file.write("data/"), file.delete("data/"), net, clock, random, env("SWARM_ANNOUNCE_MS", "SWARM_PORT", "SWARM_REQUEST_TIMEOUT_MS", "SWARM_TRACKER"), serve, entropy
-cli/usage Any other command, a `make` without NAME, a `share` without its NAME or a `follow` without LINK and NAME, or extra arguments to `make`, `tracker`, `share` or `follow` print a usage text containing `usage:` to stderr, exit status 2.
+cli/version `version` prints `svorm VERSION` (the release, as MAJOR.MINOR.PATCH) on stdout, exit status 0.
+    pure
+cli/usage Any other command, a `make` without NAME, a `share` without its NAME or a `follow` without LINK and NAME, or extra arguments to `make`, `tracker`, `share`, `follow` or `version` print a usage text containing `usage:` to stderr, exit status 2.
     pure
 cli/settings SWARM_ANNOUNCE_MS (the tracker's announce interval, default 30000) and SWARM_REQUEST_TIMEOUT_MS (how long a peer's request may wait, default 10000) are milliseconds; one that is not a positive integer is `error: NAME: must be a positive integer`, exit status 1, before anything else happens. SWARM_TRACKER is the tracker `make` writes in a swarm file, default `http://127.0.0.1:18480`; one that is not a tracker URL (files/checked) is `error: SWARM_TRACKER: ` and why, exit status 1. SWARM_PORT is the port a peer listens on, so that it can be forwarded to it; unset, a free port; one that is not 1 to 65535 is `error: SWARM_PORT: must be a port from 1 to 65535`, exit status 1.
     pure

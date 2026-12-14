@@ -12,6 +12,7 @@ disk.
 | `svorm peer [NAME...]` | shares each `data/NAME` using `data/NAME.swarm`, or the share `data/NAME/`; every swarm file and share in `data/` when no NAME is given |
 | `svorm share NAME` | makes `data/NAME/` a share owned here and prints its link |
 | `svorm follow LINK NAME` | makes `data/NAME/` follow the share of LINK |
+| `svorm version` | prints `svorm VERSION` |
 
 - A **NAME** is 1 to 64 of `A-Z a-z 0-9 . _ -`, not starting with `.`.
 - A **PIECE_SIZE** is a power of two from 16384 to 1048576 bytes; the default is 262144.
@@ -59,7 +60,7 @@ error: SWARM_PORT: must be a port from 1 to 65535
 $ svorm follow svorm:abc photos
 error: a link is svorm:KEY@TRACKER, KEY 64 lowercase hex digits
 $ svorm frob
-usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm share NAME | svorm follow LINK NAME
+usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm share NAME | svorm follow LINK NAME | svorm version
 ```
 
 A swarm file that does not check out is refused at start, with the reason: not JSON, made for another

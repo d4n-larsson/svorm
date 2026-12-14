@@ -18,6 +18,20 @@ The documentation is at [d4n-larsson.github.io/svorm](https://d4n-larsson.github
 What it must do, wire protocol included, is in [src/vo.spec](src/vo.spec): one requirement per line,
 each proven by the tests that name it.
 
+## Installing
+
+Each [release](https://github.com/d4n-larsson/svorm/releases) has `svorm-linux-x86_64`,
+`svorm-linux-aarch64` and `svorm-linux-riscv64`, static files with nothing else to install, and
+`SHA256SUMS`:
+
+```sh
+gh release download -R d4n-larsson/svorm -p svorm-linux-x86_64 -p SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS && install -m 755 svorm-linux-x86_64 ~/.local/bin/svorm
+```
+
+The examples below run svorm from source with `vo run src/main.vo --`; with a release, write `svorm`
+instead. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Usage
 
 Every command works in the current directory's `data/`.
@@ -127,6 +141,14 @@ voke build site   # the documentation site in build/site (site/), with its tools
 | `src/tracker.vo` | the tracker's HTTP routes |
 | `src/announce.vo`, `src/shelf.vo` | an announce, read and checked; the shares' signed indexes |
 | `site/` | the documentation site (MkDocs), published by `.github/workflows/pages.yml` |
+
+## Releasing
+
+Set `version` in `src/main.vo`, add its section to CHANGELOG.md, then tag and push:
+`git tag v0.2.0 && git push origin v0.2.0`. `.github/workflows/release.yml` checks svorm, builds the
+three architectures, tries each with a file transfer (`tools/smoke.sh`, the others under qemu) and
+publishes them with `SHA256SUMS` and the CHANGELOG section as notes. It stops when the tag is not
+`v` + `svorm version`.
 
 ## Checks
 

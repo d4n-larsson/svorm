@@ -1,0 +1,68 @@
+# A release: pushing a tag `vX.Y.Z` checks svorm, builds it for the three architectures vo supports,
+# tries each with a file transfer (the other two under qemu), and publishes `svorm-linux-x86_64`,
+# `svorm-linux-aarch64`, `svorm-linux-riscv64` and `SHA256SUMS`, with that version's section of
+# CHANGELOG.md as the notes. The tag must match `svorm version`.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  VO_VERSION: v0.33.0
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install qemu
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-user
+      - name: Install vo for the three architectures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/vo" && cd "$RUNNER_TEMP/vo"
+          gh release download "$VO_VERSION" -R d4n-larsson/volang \
+            -p vo-linux-x86_64 -p vo-linux-aarch64 -p vo-linux-riscv64 -p SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          chmod +x vo-linux-*
+          sudo install -m 755 vo-linux-x86_64 /usr/local/bin/vo
+          echo "VO_DIR=$RUNNER_TEMP/vo" >> "$GITHUB_ENV"
+      - name: Check
+        run: |
+          vo check src/main.vo
+          vo fmt --check src
+          vo test src/main.vo
+          vo spec status src/main.vo
+      - name: Build the three architectures and check the version
+        run: |
+          mkdir dist
+          for arch in x86_64 aarch64 riscv64; do
+            vo build -o "dist/svorm-linux-$arch" --base "$VO_DIR/vo-linux-$arch" src/main.vo
+          done
+          want="svorm ${GITHUB_REF_NAME#v}"
+          got="$(dist/svorm-linux-x86_64 version)"
+          if [ "$got" != "$want" ]; then
+            echo "the tag $GITHUB_REF_NAME does not match \`svorm version\` ($got)"
+            exit 1
+          fi
+      - name: Try each with a file transfer
+        run: |
+          tools/smoke.sh dist/svorm-linux-x86_64 dist/svorm-linux-x86_64
+          tools/smoke.sh dist/svorm-linux-x86_64 dist/svorm-linux-aarch64 qemu-aarch64
+          tools/smoke.sh dist/svorm-linux-x86_64 dist/svorm-linux-riscv64 qemu-riscv64
+      - name: Collect the checksums and notes
+        run: |
+          (cd dist && sha256sum svorm-linux-* > SHA256SUMS && cat SHA256SUMS)
+          awk -v v="${GITHUB_REF_NAME#v}" '$0 ~ "^## " v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          test -s notes.md || echo "See CHANGELOG.md." > notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "svorm ${GITHUB_REF_NAME#v}" --notes-file notes.md

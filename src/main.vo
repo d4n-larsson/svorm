@@ -11,7 +11,10 @@ const announce_var = "SWARM_ANNOUNCE_MS";
 const timeout_var = "SWARM_REQUEST_TIMEOUT_MS";
 const tracker_var = "SWARM_TRACKER";
 const port_var = "SWARM_PORT";
-const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm share NAME | svorm follow LINK NAME";
+
+# The release, MAJOR.MINOR.PATCH; the release workflow publishes only a tag `v` + this.
+const version = "0.1.0";
+const usage = "usage: svorm make NAME [PIECE_SIZE] | svorm tracker | svorm peer [NAME...] | svorm share NAME | svorm follow LINK NAME | svorm version";
 
 @spec("cli")
 fn main() -> result[void]
@@ -20,6 +23,10 @@ fn main() -> result[void]
     if not usage_ok(a) {
         eprint(usage);
         exit(2);
+    }
+    if a[0] == "version" {
+        print(version_text());
+        return ok();
     }
     if a[0] == "make" {
         return run_make(a);
@@ -146,6 +153,11 @@ fn distinct(ms: list[manifest.Manifest]) -> result[void] {
     return ok();
 }
 
+@spec("cli/version")
+fn version_text() -> str {
+    return "svorm " + version;
+}
+
 # Whether the arguments are a command with the right number of arguments.
 @spec("cli/usage")
 fn usage_ok(a: list[str]) -> bool {
@@ -164,6 +176,9 @@ fn usage_ok(a: list[str]) -> bool {
         }
         case "share" {
             return len(a) == 2;
+        }
+        case "version" {
+            return len(a) == 1;
         }
         case "follow" {
             return len(a) == 3;
@@ -268,7 +283,7 @@ fn file_size(path: str) -> result[int] uses file.read {
     }
 }
 
-@spec("cli", "cli/settings", "cli/usage", "files/piece-size", "peer")
+@spec("cli", "cli/settings", "cli/usage", "cli/version", "files/piece-size", "peer")
 test "commands, settings and piece sizes" {
     expect(usage_ok(["make", "a.bin"]));
     expect(usage_ok(["make", "a.bin", "16384"]));
@@ -290,6 +305,12 @@ test "commands, settings and piece sizes" {
         "nothing to share in data/: no swarm file and no share"
     ));
     expect(usage_ok(["share", "photos"]));
+    expect(usage_ok(["version"]));
+    expect_eq(version_text(), "svorm " + version);
+    let parts = split(version, ".");
+    expect_eq(len(parts), 3);
+    expect(all(parts, fn(x) => value_or(parse_int(x), -1) >= 0));
+    expect(not usage_ok(["version", "x"]));
     expect(not usage_ok(["share"]));
     expect(usage_ok(["follow", "svorm:x@y", "photos"]));
     expect(not usage_ok(["follow", "photos"]));

@@ -37,6 +37,7 @@ $ kill $!                                 # SIGTERM: the peer tells the tracker 
 | `svorm peer [NAME...]` | shares the NAMEs (swarm files or shares), or everything in `data/`, until SIGTERM |
 | `svorm share NAME` | makes `data/NAME/` a share owned here; stdout: its link `svorm:KEY@TRACKER` |
 | `svorm follow LINK NAME` | makes `data/NAME/` follow LINK; `peer` then keeps it in step |
+| `svorm version` | `svorm VERSION` |
 
 | Variable | For | Default |
 |---|---|---|
